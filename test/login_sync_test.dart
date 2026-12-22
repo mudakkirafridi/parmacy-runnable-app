@@ -361,4 +361,72 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets(
+    'Optional PIN accepts backspace and password only persists without locking',
+    (t) async {
+      t.view.physicalSize = const Size(430, 1100);
+      t.view.devicePixelRatio = 1;
+      addTearDown(t.view.resetPhysicalSize);
+      addTearDown(t.view.resetDevicePixelRatio);
+      final store = RemoteStore();
+      await t.runAsync(store.init);
+      final vault = MemoryVault(),
+          lock = AppLockController(
+            vault: vault,
+            biometrics: NoFingerprint(),
+            iterations: 5,
+          );
+      var done = false;
+      await t.pumpWidget(
+        ProviderScope(
+          overrides: [
+            appProvider.overrideWith((r) => store),
+            appLockProvider.overrideWith((r) => lock),
+          ],
+          child: MaterialApp(
+            home: LoginScreen(
+              authenticate: (_, _) async => 'test-owner',
+              onSignedIn: () => done = true,
+            ),
+          ),
+        ),
+      );
+      Future<void> tap(Finder f) async {
+        await t.ensureVisible(f);
+        await t.tap(f);
+        await t.pumpAndSettle();
+      }
+
+      await tap(find.byType(SwitchListTile));
+      final field = find.byKey(const Key('login-new-pin'));
+      await tap(field);
+      for (final f in [field, find.byKey(const Key('login-confirm-pin'))]) {
+        await tap(f);
+        expect(find.byType(BottomSheet), findsNothing);
+        expect(t.widget<TextField>(f).keyboardType, TextInputType.number);
+        for (final value in ['1234', '123', '12', '1', '17']) {
+          await t.enterText(f, value);
+        }
+        expect(t.widget<TextField>(f).controller!.text, '17');
+      }
+      await t.testTextInput.receiveAction(TextInputAction.done);
+      await tap(find.byType(SwitchListTile));
+      await t.enterText(find.byKey(const Key('login-password')), 'sample');
+      await tap(find.widgetWithText(FilledButton, 'Sign in'));
+      expect(done, true);
+      expect(lock.hasPin, false);
+      expect(lock.locked, false);
+      expect(lock.passwordLoginPending, false);
+      store.requests.single.complete(store.workspace('ok'));
+      await t.pump();
+      final restart = AppLockController(
+        vault: vault,
+        biometrics: NoFingerprint(),
+      );
+      await restart.bind('test-owner');
+      restart.lock();
+      expect(restart.locked, false);
+    },
+  );
 }

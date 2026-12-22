@@ -4,23 +4,55 @@ const reportMenus = {
   'all': 'All reports',
   'committee': 'Installment',
   'company_bills': 'Company bills',
-  'ograi': 'Company payment',
-  'loans': 'Loan reports',
-  'expenses': 'Expense reports',
-  'suppliers': 'Company reports',
-  'orders': 'Order reports',
-  'sales': 'Sale reports',
-  'salary': 'Salary reports',
-  'zakat': 'Zakat reports',
-  'cashbook': 'Cashbook reports',
-  'owner': 'Owner reports',
+  'ograi': 'Ograei',
+  'company_history': 'Company history',
+  'loans': 'Loans',
+  'expenses': 'Expenses',
+  'outside': 'Outside medicine',
+  'suppliers': 'Companies',
+  'orders': 'Orders',
+  'sales': 'Sales',
+  'salary': 'Salary',
+  'zakat': 'Zakat',
+  'bank': 'Bank & wallet',
+  'cashbook': 'Cashbook',
+  'owner': 'Owners',
 };
-String reportModule(String module) =>
-    ['ograi', 'company_bills'].contains(module) ? 'suppliers' : module;
+const reportIcons = <String, IconData>{
+  'all': Icons.summarize_outlined,
+  'committee': Icons.event_repeat,
+  'company_bills': Icons.receipt_long_outlined,
+  'ograi': Icons.payments_outlined,
+  'company_history': Icons.business_outlined,
+  'loans': Icons.handshake_outlined,
+  'expenses': Icons.receipt_outlined,
+  'outside': Icons.medication_outlined,
+  'suppliers': Icons.storefront,
+  'orders': Icons.shopping_bag_outlined,
+  'sales': Icons.point_of_sale,
+  'salary': Icons.badge_outlined,
+  'zakat': Icons.volunteer_activism_outlined,
+  'bank': Icons.account_balance_outlined,
+  'cashbook': Icons.menu_book_outlined,
+  'owner': Icons.groups_outlined,
+};
+String reportModule(String module) => module == 'outside'
+    ? 'expenses'
+    : module == 'bank'
+    ? 'cashbook'
+    : ['ograi', 'company_bills', 'company_history'].contains(module)
+    ? 'suppliers'
+    : module;
 
 class ReportsScreen extends ConsumerStatefulWidget {
-  final String? initialModule, initialParty;
-  const ReportsScreen({super.key, this.initialModule, this.initialParty});
+  final String? initialModule, initialParty, start, end;
+  const ReportsScreen({
+    super.key,
+    this.initialModule,
+    this.initialParty,
+    this.start,
+    this.end,
+  });
   @override
   ConsumerState<ReportsScreen> createState() => _ReportsState();
 }
@@ -28,10 +60,18 @@ class ReportsScreen extends ConsumerStatefulWidget {
 class _ReportsState extends ConsumerState<ReportsScreen> {
   String? module;
   String party = '', from = '2000-01-01', to = today(), search = '';
-  bool sharing = false;
+  bool sharing = false, filters = false;
+  void changeReport(String value) => setState(() {
+    module = value;
+    party = '';
+    search = '';
+    filters = false;
+  });
   @override
   void initState() {
     super.initState();
+    from = widget.start ?? from;
+    to = widget.end ?? to;
     module = widget.initialModule == 'rent'
         ? 'expenses'
         : widget.initialModule ?? 'all';
@@ -53,6 +93,9 @@ class _ReportsState extends ConsumerState<ReportsScreen> {
   @override
   Widget build(BuildContext c) {
     final a = ref.watch(appProvider);
+    if (widget.initialModule == null && widget.initialParty == null) {
+      return const HomeScreen(report: true);
+    }
     const menus = reportMenus;
     final raw = <Json>[
       if (module != 'orders') ...a.entries,
@@ -67,26 +110,38 @@ class _ReportsState extends ConsumerState<ReportsScreen> {
           },
         ),
     ];
+    final hidden = a.hiddenEntryIds;
+    final byId = {for (final entry in a.entries) entry['id']: entry};
+    final ordersById = {for (final order in a.orders) order['id']: order};
     final periodRecords = raw
         .where(
           (e) =>
-              a.entryVisible(e) &&
+              e['correctionReversal'] != true &&
+              !hidden.contains(e['id']) &&
               (module == 'all' ||
-                  (module == 'cashbook'
+                  (module == 'bank'
+                      ? e['effects']['money:bank'] != null
+                      : module == 'cashbook'
                       ? (e['effects'] as Json).keys.any(
                           (k) => k.startsWith('money:'),
                         )
+                      : module == 'outside'
+                      ? e['effects']['expense:Outside medicine'] != null
+                      : module == 'zakat'
+                      ? ['zakat', 'zakat_companies'].contains(e['module'])
                       : module == 'expenses'
-                      ? (e['effects'] as Json).keys.any(
-                          (k) => k.startsWith('expense:'),
-                        )
+                      ? e['effects']['expense:Outside medicine'] == null &&
+                            e['module'] != 'salary' &&
+                            (e['effects'] as Json).keys.any(
+                              (k) => k.startsWith('expense:'),
+                            )
                       : module == 'company_bills'
                       ? e['type'] == 'supplier_bill'
                       : e['module'] == reportModule(module!))) &&
               e['date'].compareTo(from) >= 0 &&
               e['date'].compareTo(to) <= 0 &&
               (party.isEmpty || e['party'] == party) &&
-              '${a.name(e['party'])} ${e['reference']} ${e['category']} ${e['notes']}'
+              '${a.name(e['party'])} ${e['reference']} ${e['category']} ${e['channel']} ${e['notes']}'
                   .toLowerCase()
                   .contains(search.toLowerCase()),
         )
@@ -94,9 +149,10 @@ class _ReportsState extends ConsumerState<ReportsScreen> {
     final people = {
       for (final p in a.profiles.where(
         (p) =>
-            module == 'all' ||
-            p['module'] ==
-                (module == 'orders' ? 'suppliers' : reportModule(module!)),
+            !['zakat', 'zakat_companies'].contains(p['module']) &&
+            (module == 'all' ||
+                p['module'] ==
+                    (module == 'orders' ? 'suppliers' : reportModule(module!))),
       ))
         p['id'].toString(): p['name'].toString(),
     };
@@ -111,11 +167,16 @@ class _ReportsState extends ConsumerState<ReportsScreen> {
       party: party,
     );
     final display = latestReportData(data);
-    Future<void> share(bool picture) async {
+    Future<void> share(bool picture, [String? action]) async {
       if (sharing) return;
       setState(() => sharing = true);
       try {
-        await shareReport(data, picture: picture);
+        if (action == null) {
+          await shareReport(display, picture: picture);
+        } else {
+          final status = await saveHistory(display, action);
+          if (c.mounted && status.isNotEmpty) toast(c, status);
+        }
       } catch (e) {
         if (c.mounted) toast(c, e.toString());
       } finally {
@@ -125,18 +186,48 @@ class _ReportsState extends ConsumerState<ReportsScreen> {
 
     return Frame(
       title: menus[module] ?? 'Reports',
-      tab: 2,
+      maxWidth: module == 'company_history' ? 780 : 480,
+      onBack: () => c.canPop() ? c.pop() : c.go('/reports'),
       body: ListView.builder(
         padding: const EdgeInsets.all(17),
-        itemCount: data.rows.length + 1,
+        itemCount: data.rows.length + 2,
         itemBuilder: (context, index) {
+          if (index == data.rows.length + 1)
+            return Padding(
+              padding: const EdgeInsets.only(top: 14),
+              child: Column(
+                children: [
+                  Tile(
+                    color: a.dark ? null : pale,
+                    child: Column(
+                      children: [
+                        for (final e in data.summary.entries)
+                          pair(
+                            {
+                                  'Remaining salary': 'Salary remaining',
+                                  'Remaining company payments':
+                                      'Remaining company payments',
+                                }[e.key] ??
+                                e.key,
+                            e.value,
+                            bold:
+                                e.key.contains('Closing') ||
+                                e.key.contains('Remaining'),
+                          ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                ],
+              ),
+            );
           if (index > 0) {
             final row = display.rows[index - 1];
             final id = index <= display.recordIds.length
                 ? display.recordIds[index - 1]
                 : null;
-            final entry = a.entries.where((e) => e['id'] == id).firstOrNull;
-            final order = a.orders.where((e) => e['id'] == id).firstOrNull;
+            final entry = byId[id];
+            final order = ordersById[id];
             final dateCol = display.headers.indexOf('Date');
             final newDay =
                 dateCol >= 0 &&
@@ -153,10 +244,7 @@ class _ReportsState extends ConsumerState<ReportsScreen> {
                   ? null
                   : () => entryDetails(c, a, entry),
               child: Container(
-                padding: const EdgeInsets.symmetric(
-                  vertical: 12,
-                  horizontal: 8,
-                ),
+                padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 8),
                 decoration: BoxDecoration(
                   color: index.isOdd
                       ? (a.dark ? const Color(0xff142441) : pale)
@@ -171,33 +259,34 @@ class _ReportsState extends ConsumerState<ReportsScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     for (var col = 0; col < data.headers.length; col++)
-                      Expanded(
-                        flex: col == 0 ? 3 : 2,
-                        child: Padding(
-                          padding: const EdgeInsets.only(right: 5),
-                          child: Text(
-                            data.headers[col] == 'Date'
-                                ? DateFormat(
-                                    'dd/MM/yy',
-                                  ).format(DateTime.parse(row[col]))
-                                : row[col],
-                            style: TextStyle(
-                              fontSize: col == 0 && data.headers.length <= 4
-                                  ? 14
-                                  : 11,
-                              fontWeight: col < 2
-                                  ? FontWeight.w700
-                                  : FontWeight.w400,
-                              color:
-                                  entry?['reversedBy'] != null ||
-                                      entry?['type'] == 'reversal' ||
-                                      negativeMoney(row[col])
-                                  ? Colors.red
-                                  : null,
+                      if (data.headers[col] != 'Date')
+                        Expanded(
+                          flex: col == 0 ? 3 : 2,
+                          child: Padding(
+                            padding: const EdgeInsets.only(right: 5),
+                            child: Text(
+                              data.headers[col] == 'Date'
+                                  ? DateFormat(
+                                      'dd/MM/yy',
+                                    ).format(DateTime.parse(row[col]))
+                                  : row[col],
+                              style: TextStyle(
+                                fontSize: col == 0 && data.headers.length <= 4
+                                    ? 14
+                                    : 11,
+                                fontWeight: col < 2
+                                    ? FontWeight.w700
+                                    : FontWeight.w400,
+                                color:
+                                    entry?['reversedBy'] != null ||
+                                        entry?['type'] == 'reversal' ||
+                                        negativeMoney(row[col])
+                                    ? Colors.red
+                                    : null,
+                              ),
                             ),
                           ),
                         ),
-                      ),
                   ],
                 ),
               ),
@@ -206,29 +295,23 @@ class _ReportsState extends ConsumerState<ReportsScreen> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 if (newDay)
-                  Padding(
+                  Container(
                     key: ValueKey('day-heading-${row[dateCol]}'),
-                    padding: const EdgeInsets.symmetric(vertical: 14),
-                    child: Center(
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 14,
-                          vertical: 8,
-                        ),
-                        decoration: BoxDecoration(
-                          color: a.dark
-                              ? const Color(0xff263b59)
-                              : const Color(0xffe8edf5),
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                        child: Text(
-                          reportDayLabel(row[dateCol], urdu: a.ur),
-                          textAlign: TextAlign.center,
-                          style: const TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
+                    padding: const EdgeInsets.symmetric(
+                      vertical: 5,
+                      horizontal: 9,
+                    ),
+                    color: a.dark
+                        ? const Color(0xff213559)
+                        : const Color(0xffe5ecf8),
+                    child: Text(
+                      reportDayLabel(row[dateCol], urdu: a.ur),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: a.ur ? 13 : 12,
+                        fontWeight: FontWeight.w600,
+                        color: a.dark ? Colors.white : navy,
                       ),
                     ),
                   ),
@@ -239,244 +322,285 @@ class _ReportsState extends ConsumerState<ReportsScreen> {
           return Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              DropdownButtonFormField<String>(
-                key: ValueKey('report-type-$module'),
-                initialValue: module,
-                isExpanded: true,
-                decoration: InputDecoration(
-                  labelText: a.tr('Report'),
-                  prefixIcon: Icon(Icons.summarize_outlined, color: blue),
-                ),
-                items: [
-                  for (final e in menus.entries.where(
-                    (e) => e.key == 'all' || a.can(reportModule(e.key)),
-                  ))
-                    DropdownMenuItem(value: e.key, child: Text(a.tr(e.value))),
-                ],
-                onChanged: (v) => setState(() {
-                  module = v!;
-                  party = '';
-                  search = '';
-                }),
-              ),
-              const SizedBox(height: 12),
-              ExpansionTile(
-                tilePadding: EdgeInsets.zero,
-                title: const LocalizedText('Date / search'),
+              Row(
                 children: [
-                  Wrap(
-                    spacing: 7,
-                    children: [
-                      for (final preset in [
-                        'All time',
-                        'Today',
-                        'This month',
-                        'This year',
-                      ])
-                        ActionChip(
-                          label: Text(preset),
-                          onPressed: () {
-                            final now = DateTime.parse(today());
-                            setState(() {
-                              to = today();
-                              from = preset == 'All time'
-                                  ? '2000-01-01'
-                                  : preset == 'Today'
-                                  ? today()
-                                  : preset == 'This month'
-                                  ? '${today().substring(0, 7)}-01'
-                                  : '${now.year}-01-01';
-                            });
-                          },
+                  Expanded(
+                    child: DropdownButtonFormField<String>(
+                      key: ValueKey('report-type-$module'),
+                      initialValue: module,
+                      isExpanded: true,
+                      menuMaxHeight: 410,
+                      decoration: const InputDecoration(
+                        isDense: true,
+                        contentPadding: EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 11,
                         ),
+                      ),
+                      items: [
+                        for (final e in menus.entries.where(
+                          (e) =>
+                              e.key == module ||
+                              e.key == 'all' ||
+                              ([
+                                    'company_history',
+                                    'ograi',
+                                    'orders',
+                                    'expenses',
+                                    'loans',
+                                    'salary',
+                                    'zakat',
+                                  ].contains(e.key) &&
+                                  a.can(reportModule(e.key))),
+                        ))
+                          DropdownMenuItem(
+                            value: e.key,
+                            child: Row(
+                              children: [
+                                Icon(reportIcons[e.key], size: 19),
+                                const SizedBox(width: 9),
+                                Expanded(
+                                  child: Text(
+                                    a.tr(e.value),
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                      ],
+                      onChanged: (v) => changeReport(v!),
+                    ),
+                  ),
+                  PopupMenuButton<String>(
+                    tooltip: a.tr('More'),
+                    icon: const Icon(Icons.more_horiz),
+                    onSelected: changeReport,
+                    itemBuilder: (_) => [
+                      for (final key in [
+                        'company_bills',
+                        'committee',
+                        'outside',
+                        'sales',
+                        'bank',
+                        'cashbook',
+                        'owner',
+                      ])
+                        if (a.can(reportModule(key)))
+                          PopupMenuItem(
+                            value: key,
+                            child: Row(
+                              children: [
+                                Icon(reportIcons[key], size: 19),
+                                const SizedBox(width: 10),
+                                Text(a.tr(menus[key]!)),
+                              ],
+                            ),
+                          ),
                     ],
                   ),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: TextButton.icon(
-                          icon: const Icon(Icons.calendar_month),
-                          label: Text(
-                            from == '2000-01-01' ? 'First record' : from,
-                          ),
-                          onPressed: () async {
-                            final d = await showDatePicker(
-                              context: c,
-                              initialDate: DateTime.parse(from),
-                              firstDate: DateTime(2000),
-                              lastDate: DateTime.parse(to),
-                            );
-                            if (d != null) {
-                              setState(
-                                () =>
-                                    from = d.toIso8601String().substring(0, 10),
-                              );
-                            }
-                          },
-                        ),
-                      ),
-                      Expanded(
-                        child: TextButton.icon(
-                          icon: const Icon(Icons.calendar_month),
-                          label: Text(to),
-                          onPressed: () async {
-                            final d = await showDatePicker(
-                              context: c,
-                              initialDate: DateTime.parse(to),
-                              firstDate: DateTime.parse(from),
-                              lastDate: DateTime.parse(today()),
-                            );
-                            if (d != null) {
-                              setState(
-                                () => to = d.toIso8601String().substring(0, 10),
-                              );
-                            }
-                          },
-                        ),
-                      ),
-                    ],
+                  IconButton(
+                    tooltip: a.tr('Date / search'),
+                    onPressed: () => setState(() => filters = !filters),
+                    icon: Icon(filters ? Icons.expand_less : Icons.tune),
                   ),
                 ],
               ),
-              if (people.isNotEmpty)
-                DropdownButtonFormField<String>(
-                  key: ValueKey('$module-$party'),
-                  initialValue: party,
-                  isExpanded: true,
-                  decoration: InputDecoration(
-                    labelText: a.tr('Person / company'),
-                  ),
-                  items: [
-                    const DropdownMenuItem(
-                      value: '',
-                      child: LocalizedText('All people / companies'),
+              const SizedBox(height: 6),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      key: ValueKey('report-search-$module'),
+                      onChanged: (v) => setState(() => search = v),
+                      decoration: InputDecoration(
+                        isDense: true,
+                        contentPadding: const EdgeInsets.symmetric(
+                          vertical: 10,
+                        ),
+                        prefixIcon: const Icon(Icons.search, size: 19),
+                        hintText: a.tr('Search'),
+                      ),
                     ),
-                    for (final p in people.entries)
-                      DropdownMenuItem(
-                        value: p.key,
-                        child: Text(p.value, overflow: TextOverflow.ellipsis),
-                      ),
-                  ],
-                  onChanged: (v) => setState(() => party = v!),
-                ),
-              const SizedBox(height: 12),
-              TextField(
-                key: ValueKey('report-search-$module'),
-                autocorrect: false,
-                enableSuggestions: false,
-                enableIMEPersonalizedLearning: false,
-                smartDashesType: SmartDashesType.disabled,
-                smartQuotesType: SmartQuotesType.disabled,
-                onChanged: (v) => setState(() => search = v),
-                decoration: const InputDecoration(
-                  prefixIcon: Icon(Icons.search),
-                  hintText: 'Search name, bill or notes',
-                ),
+                  ),
+                  const SizedBox(width: 8),
+                  TextButton.icon(
+                    icon: const Icon(Icons.date_range_outlined, size: 18),
+                    onPressed: () => setState(() => filters = !filters),
+                    label: Text(
+                      from == '2000-01-01' && to == today()
+                          ? a.tr('All time')
+                          : '${from.substring(5)} – ${to.substring(5)}',
+                      style: const TextStyle(fontSize: 12),
+                    ),
+                  ),
+                ],
               ),
-              const SizedBox(height: 14),
-              Tile(
-                color: a.dark ? null : pale,
-                child: Column(
+              if (filters) ...[
+                Wrap(
+                  spacing: 7,
                   children: [
-                    for (final e in data.summary.entries)
-                      pair(
-                        {
-                              'Remaining salary': 'Salary remaining',
-                              'Remaining company payments':
-                                  'Remaining company payments',
-                            }[e.key] ??
-                            e.key,
-                        e.value,
-                        bold:
-                            e.key.contains('Closing') ||
-                            e.key.contains('Remaining'),
+                    for (final preset in [
+                      'All time',
+                      'Today',
+                      'This month',
+                      'This year',
+                    ])
+                      ActionChip(
+                        label: Text(preset),
+                        onPressed: () {
+                          final now = DateTime.parse(today());
+                          setState(() {
+                            to = today();
+                            from = preset == 'All time'
+                                ? '2000-01-01'
+                                : preset == 'Today'
+                                ? today()
+                                : preset == 'This month'
+                                ? '${today().substring(0, 7)}-01'
+                                : '${now.year}-01-01';
+                          });
+                        },
                       ),
                   ],
                 ),
-              ),
-              const SizedBox(height: 12),
-              SizedBox(
-                height: module == 'all' ? 64 : 84,
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                Row(
                   children: [
                     Expanded(
-                      child: FilledButton.icon(
-                        style: FilledButton.styleFrom(
-                          minimumSize: const Size(0, 68),
-                          textStyle: const TextStyle(
-                            fontSize: 14,
-                            fontFamily: 'Inter',
-                            fontFamilyFallback: ['NotoArabic'],
-                            fontWeight: FontWeight.w700,
-                          ),
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 10,
-                            vertical: 12,
-                          ),
+                      child: TextButton.icon(
+                        icon: const Icon(Icons.calendar_month),
+                        label: Text(
+                          from == '2000-01-01' ? 'First record' : from,
                         ),
-                        onPressed: sharing ? null : () => share(false),
-                        icon: const Icon(Icons.picture_as_pdf_outlined),
-                        label: const LocalizedText('Share PDF'),
+                        onPressed: () async {
+                          final d = await showDatePicker(
+                            context: c,
+                            initialDate: DateTime.parse(from),
+                            firstDate: DateTime(2000),
+                            lastDate: DateTime.parse(to),
+                          );
+                          if (d != null) {
+                            setState(
+                              () => from = d.toIso8601String().substring(0, 10),
+                            );
+                          }
+                        },
                       ),
                     ),
-                    if (module != 'all') const SizedBox(width: 10),
-                    if (module != 'all')
-                      Expanded(
-                        child: OutlinedButton.icon(
-                          style: OutlinedButton.styleFrom(
-                            minimumSize: const Size(0, 68),
-                            textStyle: const TextStyle(
-                              fontSize: 14,
-                              fontFamily: 'Inter',
-                              fontFamilyFallback: ['NotoArabic'],
-                            ),
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 10,
-                              vertical: 12,
-                            ),
-                          ),
-                          onPressed: sharing ? null : () => share(true),
-                          icon: const Icon(Icons.image_outlined),
-                          label: const LocalizedText('Share picture'),
-                        ),
+                    Expanded(
+                      child: TextButton.icon(
+                        icon: const Icon(Icons.calendar_month),
+                        label: Text(to),
+                        onPressed: () async {
+                          final d = await showDatePicker(
+                            context: c,
+                            initialDate: DateTime.parse(to),
+                            firstDate: DateTime.parse(from),
+                            lastDate: DateTime.parse(today()),
+                          );
+                          if (d != null) {
+                            setState(
+                              () => to = d.toIso8601String().substring(0, 10),
+                            );
+                          }
+                        },
                       ),
+                    ),
                   ],
                 ),
+                if (people.isNotEmpty)
+                  DropdownButtonFormField<String>(
+                    key: ValueKey('$module-$party'),
+                    initialValue: party,
+                    isExpanded: true,
+                    decoration: InputDecoration(
+                      labelText: a.tr('Person / company'),
+                    ),
+                    items: [
+                      const DropdownMenuItem(
+                        value: '',
+                        child: LocalizedText('All people / companies'),
+                      ),
+                      for (final p in people.entries)
+                        DropdownMenuItem(
+                          value: p.key,
+                          child: Text(p.value, overflow: TextOverflow.ellipsis),
+                        ),
+                    ],
+                    onChanged: (v) => setState(() => party = v!),
+                  ),
+              ],
+              if (party.isNotEmpty)
+                InputChip(
+                  label: Text(a.name(party)),
+                  onDeleted: () => setState(() => party = ''),
+                ),
+              const SizedBox(height: 6),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      '${data.rows.length} ${a.tr('Records')}',
+                      style: const TextStyle(
+                        fontWeight: FontWeight.bold,
+                        fontSize: 14,
+                      ),
+                    ),
+                  ),
+                  for (final opt in [
+                    ('pdf', 'Save PDF', Icons.picture_as_pdf_outlined),
+                    ('png', 'Save picture', Icons.image_outlined),
+                    ('print', 'Print', Icons.print_outlined),
+                  ])
+                    IconButton(
+                      tooltip: a.tr(opt.$2),
+                      visualDensity: VisualDensity.compact,
+                      onPressed: sharing ? null : () => share(false, opt.$1),
+                      icon: Icon(opt.$3, size: 20),
+                    ),
+                  PopupMenuButton<bool>(
+                    enabled: !sharing,
+                    icon: const Icon(Icons.share_outlined, size: 20),
+                    onSelected: (picture) => share(picture),
+                    itemBuilder: (_) => [
+                      for (final picture in [false, true])
+                        PopupMenuItem(
+                          value: picture,
+                          child: Text(
+                            a.tr(picture ? 'Share picture' : 'Share PDF'),
+                          ),
+                        ),
+                    ],
+                  ),
+                ],
               ),
               if (sharing)
                 const Padding(
                   padding: EdgeInsets.all(12),
                   child: LinearProgressIndicator(),
                 ),
-              const SizedBox(height: 20),
-              big('${data.rows.length} ${a.tr('Records')}', size: 20),
-              const SizedBox(height: 10),
               Container(
-                padding: const EdgeInsets.symmetric(
-                  vertical: 12,
-                  horizontal: 8,
-                ),
+                padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 8),
                 color: blue,
                 child: Row(
                   children: [
                     for (var col = 0; col < data.headers.length; col++)
-                      Expanded(
-                        flex: col == 0 ? 3 : 2,
-                        child: Text(
-                          a.tr(data.headers[col]),
-                          style: TextStyle(
-                            fontSize: data.headers.length > 4 ? 9 : 11,
-                            color: Colors.white,
-                            fontWeight: FontWeight.bold,
+                      if (data.headers[col] != 'Date')
+                        Expanded(
+                          flex: col == 0 ? 3 : 2,
+                          child: Text(
+                            a.tr(data.headers[col]),
+                            style: TextStyle(
+                              fontSize: data.headers.length > 4 ? 11 : 13,
+                              color: Colors.white,
+                              fontWeight: FontWeight.bold,
+                            ),
                           ),
                         ),
-                      ),
                   ],
                 ),
               ),
 
-              const SizedBox(height: 12),
               if (data.rows.isEmpty)
                 const LocalizedText('No records in this period.'),
             ],
@@ -488,13 +612,7 @@ class _ReportsState extends ConsumerState<ReportsScreen> {
 }
 
 String reportDayLabel(String date, {String? currentDate, bool urdu = false}) {
-  final d = DateTime.parse(date),
-      current = DateTime.parse(currentDate ?? today());
-  final prefix = date == (currentDate ?? today())
-      ? localizedLabel('Today', urdu: urdu)
-      : d == current.subtract(const Duration(days: 1))
-      ? localizedLabel('Yesterday', urdu: urdu)
-      : '';
+  final d = DateTime.parse(date);
   final day = localizedLabel(DateFormat('EEEE').format(d), urdu: urdu);
-  return '${prefix.isEmpty ? '' : '$prefix · '}$day\n${DateFormat('dd MMM yyyy').format(d)}';
+  return "$day · ${DateFormat('dd MMM yyyy').format(d)}";
 }

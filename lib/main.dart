@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -12,7 +11,6 @@ import 'ui/app_back_scope.dart';
 import 'features/security/app_lock.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 
-String? firebaseError;
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   if (const bool.fromEnvironment('LIVE')) {
@@ -31,20 +29,35 @@ Future<void> main() async {
           providerWeb: ReCaptchaV3Provider(
             const String.fromEnvironment('APP_CHECK_SITE_KEY'),
           ),
-          providerAndroid: kDebugMode
-              ? const AndroidDebugProvider()
-              : const AndroidPlayIntegrityProvider(),
+          providerAndroid: const AndroidPlayIntegrityProvider(),
         );
       }
-    } catch (e) {
-      firebaseError = e.toString();
+    } catch (_) {
+      runApp(
+        const MaterialApp(
+          debugShowCheckedModeBanner: false,
+          home: Scaffold(
+            body: Center(
+              child: Text(
+                'Unable to start Sher Pharmacy. Check your connection and reopen the app.',
+              ),
+            ),
+          ),
+        ),
+      );
+      return;
     }
   }
   final app = AppStore();
   await app.init();
   final lock = AppLockController();
   if (Firebase.apps.isNotEmpty && FirebaseAuth.instance.currentUser != null) {
-    await lock.bind(FirebaseAuth.instance.currentUser!.uid);
+    try {
+      await lock.bind(FirebaseAuth.instance.currentUser!.uid);
+    } catch (_) {
+      // Keep private routes gated if the device vault cannot be read.
+      lock.clearSession();
+    }
   } else if (Firebase.apps.isEmpty &&
       app.prefs.getBool('demo-lock-enabled') == true) {
     await lock.bind('demo');
@@ -64,7 +77,19 @@ Future<void> main() async {
 
 final router = GoRouter(
   routes: [
-    GoRoute(path: '/', builder: (c, s) => const HomeScreen()),
+    GoRoute(
+      path: '/',
+      builder: (c, s) => HomeScreen(
+        section: int.tryParse(s.uri.queryParameters['section'] ?? '') ?? 0,
+      ),
+    ),
+    GoRoute(
+      path: '/day/:date',
+      builder: (c, s) => HomeScreen(
+        section: int.tryParse(s.uri.queryParameters['section'] ?? '') ?? 0,
+        selectedDate: s.pathParameters['date'],
+      ),
+    ),
     GoRoute(
       path: '/entry',
       builder: (c, s) => NotebookEntryScreen(
@@ -107,6 +132,13 @@ final router = GoRouter(
                 : type == 'transfer'
                 ? 'cashbook'
                 : 'loans',
+          );
+        }
+        if (type == 'zakat' || type == 'zakat_companies') {
+          return NotebookEntryScreen(
+            key: entryKey,
+            initialType: 'zakat',
+            initialDraft: draft,
           );
         }
         if (type == 'daily_sales') {
@@ -155,7 +187,10 @@ final router = GoRouter(
     GoRoute(path: '/profiles', builder: (c, s) => const ProfilesScreen()),
     GoRoute(
       path: '/profiles/:category',
-      builder: (c, s) => s.pathParameters['category'] == 'rent'
+      builder: (c, s) =>
+          ['zakat', 'zakat_companies'].contains(s.pathParameters['category'])
+          ? const ReportsScreen(initialModule: 'zakat')
+          : s.pathParameters['category'] == 'rent'
           ? const RegisterScreen(module: 'expenses')
           : ProfilesScreen(category: s.pathParameters['category']),
     ),
@@ -170,6 +205,9 @@ final router = GoRouter(
     GoRoute(
       path: '/reports',
       builder: (c, s) => ReportsScreen(
+        key: ValueKey(s.uri.toString()),
+        start: s.uri.queryParameters['from'],
+        end: s.uri.queryParameters['to'],
         initialModule: s.uri.queryParameters['module'],
         initialParty: s.uri.queryParameters['party'],
       ),
@@ -177,7 +215,8 @@ final router = GoRouter(
     GoRoute(path: '/more', builder: (c, s) => const MoreScreen()),
     GoRoute(path: '/login', builder: (c, s) => const LoginScreen()),
     GoRoute(path: '/drafts', builder: (c, s) => const DraftsScreen()),
-    GoRoute(path: '/close', builder: (c, s) => const CloseScreen()),
+    GoRoute(path: '/funds', builder: (c, s) => const FundsScreen()),
+    GoRoute(path: '/accounts', builder: (c, s) => const WalletScreen()),
   ],
 );
 
@@ -187,7 +226,7 @@ class HisabApp extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final a = ref.watch(appProvider);
     return MaterialApp.router(
-      title: 'Pharmacy Hisab',
+      title: 'Sher Pharmacy',
       debugShowCheckedModeBanner: false,
       routerConfig: router,
       builder: (context, child) => AppAccessGate(
@@ -216,13 +255,14 @@ ThemeData theme(bool dark, bool ur) {
       secondary: green,
       surface: dark ? const Color(0xff19243b) : Colors.white,
     ),
-    fontFamily: ur ? 'NotoArabic' : 'Inter',
-    fontFamilyFallback: const ['NotoArabic', 'Inter'],
+    fontFamily: ur ? 'NotoUrdu' : 'Inter',
+    fontFamilyFallback: const ['NotoUrdu', 'NotoArabic', 'Inter'],
     scaffoldBackgroundColor: dark ? const Color(0xff111a2e) : Colors.white,
     textTheme: ThemeData(brightness: dark ? Brightness.dark : Brightness.light)
         .textTheme
         .apply(
-          fontFamily: ur ? 'NotoArabic' : 'Inter',
+          fontFamily: ur ? 'NotoUrdu' : 'Inter',
+          fontFamilyFallback: const ['NotoUrdu', 'NotoArabic', 'Inter'],
           bodyColor: dark ? Colors.white : navy,
           displayColor: dark ? Colors.white : navy,
         ),
@@ -231,7 +271,7 @@ ThemeData theme(bool dark, bool ur) {
       foregroundColor: dark ? Colors.white : navy,
       centerTitle: false,
       titleTextStyle: TextStyle(
-        fontFamily: ur ? 'NotoArabic' : 'Inter',
+        fontFamily: ur ? 'NotoUrdu' : 'Inter',
         fontSize: 27,
         fontWeight: FontWeight.w800,
         color: dark ? Colors.white : navy,
@@ -258,8 +298,8 @@ ThemeData theme(bool dark, bool ur) {
         minimumSize: const Size.fromHeight(58),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(11)),
         textStyle: TextStyle(
-          fontFamily: ur ? 'NotoArabic' : 'Inter',
-          fontFamilyFallback: const ['NotoArabic', 'Inter'],
+          fontFamily: ur ? 'NotoUrdu' : 'Inter',
+          fontFamilyFallback: const ['NotoUrdu', 'NotoArabic', 'Inter'],
           fontSize: 18,
           fontWeight: FontWeight.w700,
         ),

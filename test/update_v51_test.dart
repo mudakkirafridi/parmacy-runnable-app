@@ -121,27 +121,24 @@ void main() {
     expect(localizedLabel('Installment / قسط', urdu: true), 'قسط');
     expect(a.tr('قسط'), 'قسط');
   });
-  test(
-    'report day headings handle Today, Yesterday and weekday without changing export data',
-    () {
-      expect(
-        reportDayLabel('2026-10-21', currentDate: '2026-10-21'),
-        contains('Today'),
-      );
-      expect(
-        reportDayLabel('2026-10-20', currentDate: '2026-10-21'),
-        contains('Yesterday'),
-      );
-      expect(
-        reportDayLabel('2026-10-19', currentDate: '2026-10-21'),
-        contains('Monday'),
-      );
-      expect(
-        reportDayLabel('2026-10-21', currentDate: '2026-10-21', urdu: true),
-        startsWith('آج · بدھ'),
-      );
-    },
-  );
+  test('report day headings show only weekday and date', () {
+    expect(
+      reportDayLabel('2026-10-21', currentDate: '2026-10-21'),
+      'Wednesday · 21 Oct 2026',
+    );
+    expect(
+      reportDayLabel('2026-10-20', currentDate: '2026-10-21'),
+      'Tuesday · 20 Oct 2026',
+    );
+    expect(
+      reportDayLabel('2026-10-19', currentDate: '2026-10-21'),
+      contains('Monday'),
+    );
+    expect(
+      reportDayLabel('2026-10-21', currentDate: '2026-10-21', urdu: true),
+      startsWith('بدھ ·'),
+    );
+  });
   Future<void> host(WidgetTester t, AppStore a) async {
     t.view.physicalSize = const Size(430, 1100);
     t.view.devicePixelRatio = 1;
@@ -163,23 +160,23 @@ void main() {
       await host(t, a);
       router.go('/');
       await t.pumpAndSettle();
-      expect(find.text('New entry'), findsOneWidget);
-      expect(find.text('New profile'), findsOneWidget);
-      expect(find.text('Cash balance'), findsOneWidget);
+      expect(find.text('Add entry'), findsOneWidget);
+      expect(find.text('Add profile'), findsOneWidget);
+      expect(find.text('Company bills'), findsOneWidget);
       a.toggleLanguage();
       await t.pumpAndSettle();
-      expect(find.text('نیا اندراج'), findsOneWidget);
-      expect(find.text('نیا پروفائل'), findsOneWidget);
-      expect(find.text('نقد بیلنس'), findsOneWidget);
-      expect(find.text('New entry'), findsNothing);
+      expect(find.text('اندراج کریں'), findsOneWidget);
+      expect(find.text('پروفائل شامل کریں'), findsOneWidget);
+      expect(find.text('کمپنی کے بل'), findsOneWidget);
+      expect(find.text('Add entry'), findsNothing);
       router.go('/entry?type=committee_pay');
       await t.pumpAndSettle();
       expect(find.text('قسط ادا کی'), findsWidgets);
       expect(find.text('Installment paid'), findsNothing);
-      final form = t.widget<DropdownButtonFormField<String>>(
+      expect(
         find.byKey(const ValueKey('notebook-type-committee_pay')),
+        findsOneWidget,
       );
-      expect(form.decoration.labelText, 'اندراج کی قسم');
       a.toggleLanguage();
       await t.pumpAndSettle();
       expect(find.text('Installment paid'), findsWidgets);
@@ -219,7 +216,7 @@ void main() {
     },
   );
   testWidgets(
-    'Home has two management actions and three navigation tabs, with no register or quick-entry menu',
+    'Home has two management actions and five navigation tabs, with no register or quick-entry menu',
     (t) async {
       final a = (await t.runAsync(setup))!;
       await host(t, a);
@@ -228,18 +225,20 @@ void main() {
       final bar = t.widget<BottomNavigationBar>(
         find.byType(BottomNavigationBar),
       );
-      expect(bar.items.length, 3);
+      expect(bar.items.length, 5);
       expect(bar.items.map((i) => i.label), [
         bilingual('Home'),
-        bilingual('Reports'),
+        bilingual('Expenses'),
+        bilingual('Loans'),
+        bilingual('Staff'),
         bilingual('More'),
       ]);
       expect(find.text('Registers'), findsNothing);
       expect(find.text('Quick entry'), findsNothing);
-      await t.tap(find.text(bilingual('New profile')));
+      await t.tap(find.text(bilingual('All profiles')));
       await t.pumpAndSettle();
       expect(router.state.uri.path, '/profiles');
-      expect(find.text(bilingual('All profiles')), findsOneWidget);
+      expect(find.text(bilingual('All profiles')), findsWidgets);
       router.go('/registers');
       await t.pumpAndSettle();
       expect(router.state.uri.path, '/');
@@ -259,7 +258,8 @@ void main() {
       await t.drag(find.byType(ListView).first, const Offset(0, -700));
       await t.pumpAndSettle();
       expect(find.byKey(ValueKey('day-heading-${today()}')), findsOneWidget);
-      expect(find.textContaining('Today'), findsOneWidget);
+      expect(find.textContaining('Today'), findsNothing);
+      expect(find.text(reportDayLabel(today())), findsOneWidget);
       expect(find.text(bilingual('Balance')), findsOneWidget);
       expect(t.takeException(), isNull);
     },

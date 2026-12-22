@@ -269,20 +269,20 @@ void main() {
       );
       router.go('/');
       await tester.pumpAndSettle();
-      await tester.scrollUntilVisible(find.text(bilingual('Companies')), 400);
+      await tester.scrollUntilVisible(
+        find.text(bilingual('Ograei')).first,
+        400,
+      );
       await tester.pumpAndSettle();
       expect(find.text('All bills'), findsNothing);
-      expect(find.text(bilingual('Companies')), findsOneWidget);
+      expect(find.text(bilingual('Ograei')), findsWidgets);
       await tester.ensureVisible(find.text('Khan Distributors').last);
       await tester.tap(find.text('Khan Distributors').last);
       await tester.pumpAndSettle();
-      expect(
-        find.text(bilingual('Pay company / Ograi report')),
-        findsOneWidget,
-      );
-      expect(find.text(bilingual('Pay company / Ograi')), findsWidgets);
+      expect(find.text(bilingual('Full ograei history')), findsOneWidget);
+      expect(find.text(bilingual('Add ograei')), findsWidgets);
       Navigator.of(
-        tester.element(find.text(bilingual('Pay company / Ograi report'))),
+        tester.element(find.text(bilingual('Full ograei history'))),
       ).pop();
       await tester.pumpAndSettle();
       final e = a.entries.firstWhere((e) => e['type'] == 'expense');

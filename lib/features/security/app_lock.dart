@@ -109,6 +109,7 @@ class AppLockController extends ChangeNotifier {
   int get pinLength => needsSetup ? 4 : (_record?['length'] as int? ?? 6);
   bool get legacyPin => _record != null && (_record?['length'] ?? 6) != 4;
   bool get enabled => scope != null;
+  bool get hasPin => _record != null;
   bool get needsSetup => enabled && (_record == null || _migrationAuthorized);
   bool get biometricEnabled => _record?['biometric'] == true;
   String get key => 'pharmacy-lock-v2-$scope';
@@ -130,6 +131,10 @@ class AppLockController extends ChangeNotifier {
         _record = Map<String, dynamic>.from(jsonDecode(stored));
       }
       biometricAvailable = await biometrics.available();
+      locked = hasPin;
+    } catch (_) {
+      scope = null;
+      rethrow;
     } finally {
       busy = false;
       notifyListeners();
@@ -174,7 +179,7 @@ class AppLockController extends ChangeNotifier {
       }
       final random = Random.secure(),
           salt = List<int>.generate(32, (_) => random.nextInt(256));
-      _record = {
+      final next = <String, dynamic>{
         'length': 4,
         'salt': base64Encode(salt),
         'hash': await _hash(pin, salt),
@@ -183,7 +188,8 @@ class AppLockController extends ChangeNotifier {
         'failures': 0,
         'until': 0,
       };
-      await _save();
+      await vault.write(key, jsonEncode(next));
+      _record = next;
       _migrationAuthorized = false;
       locked = false;
     } finally {
@@ -258,7 +264,7 @@ class AppLockController extends ChangeNotifier {
   }
 
   void lock() {
-    if (enabled && !busy) {
+    if (hasPin && !busy) {
       locked = true;
       notifyListeners();
     }
@@ -318,11 +324,13 @@ class AppLockController extends ChangeNotifier {
     String uid, {
     bool replacePin = false,
   }) async {
-    if (replacePin || resetUser == uid) {
-      await vault.delete('pharmacy-lock-v2-$uid');
-      resetUser = null;
-    }
     await bind(uid);
+    if (replacePin && hasPin) {
+      // Only a successful password login may replace a configured PIN.
+      // Keep the previous record in storage until the replacement is saved.
+      _migrationAuthorized = true;
+    }
+    resetUser = null;
   }
 }
 
@@ -360,17 +368,24 @@ class _AccessGateState extends ConsumerState<AppAccessGate>
   Widget build(BuildContext context) {
     ref.watch(appProvider);
     final lock = ref.watch(appLockProvider);
-    if (lock.passwordLoginPending) return widget.login();
+    // The access gate is above the router, so its PIN sheet needs its own
+    // navigator while the private routes remain unmounted.
+    Widget gated(Widget page) => Navigator(
+      key: ValueKey(page.runtimeType),
+      pages: [MaterialPage<void>(child: page)],
+      onDidRemovePage: (_) {},
+    );
+    if (lock.passwordLoginPending) return gated(widget.login());
     if (Firebase.apps.isNotEmpty) {
       final user = FirebaseAuth.instance.currentUser;
       // Keep the login page alive until the authenticated user's device lock
       // is bound. Auth success alone must not expose the dashboard mid-login.
-      if (user == null || lock.scope != user.uid || lock.needsSetup) {
-        return widget.login();
+      if (user == null || lock.scope != user.uid) {
+        return gated(widget.login());
       }
     }
-    if (lock.enabled && (lock.locked || lock.needsSetup)) {
-      return const UnlockScreen();
+    if (lock.enabled && lock.locked) {
+      return gated(const UnlockScreen());
     }
     return widget.child;
   }
@@ -422,256 +437,372 @@ class _UnlockState extends ConsumerState<UnlockScreen> {
     }
   }
 
-  void digit(String value, AppLockController lock) {
-    if (submitting || lock.busy || pin.text.length >= lock.pinLength) return;
-    setState(() {
-      error = null;
-      pin.text += value;
-    });
-  }
-
   @override
   Widget build(BuildContext c) {
     final lock = ref.watch(appLockProvider), a = ref.watch(appProvider);
     final setup = lock.needsSetup, waiting = lock.busy || submitting;
-    final compact = MediaQuery.sizeOf(c).height < 760;
+
     if (wasSetup != setup) {
       wasSetup = setup;
       fingerprint = setup && lock.biometricAvailable;
     }
     return AppBackScope(
       child: Scaffold(
+        backgroundColor: a.dark ? null : const Color(0xffeff7f3),
         body: SafeArea(
           child: Center(
             child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 420),
-              child: ListView(
-                shrinkWrap: true,
-                padding: EdgeInsets.symmetric(
-                  horizontal: 28,
-                  vertical: compact ? 8 : 18,
-                ),
-                children: [
-                  Icon(
-                    Icons.lock_outline_rounded,
-                    color: Color(0xff005bea),
-                    size: compact ? 32 : 48,
-                  ),
-                  const SizedBox(height: 12),
-                  Text(
-                    a.ur ? 'فارمیسی حساب' : 'Pharmacy Hisab',
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(
-                      fontSize: 24,
-                      fontWeight: FontWeight.w800,
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  LocalizedText(
-                    setup
-                        ? 'Create PIN'
-                        : lock.legacyPin
-                        ? 'Current 6-digit PIN'
-                        : 'Enter PIN',
-                    textAlign: TextAlign.center,
-                  ),
-                  const SizedBox(height: 20),
-                  TextField(
-                    enableIMEPersonalizedLearning: false,
-                    smartDashesType: SmartDashesType.disabled,
-                    smartQuotesType: SmartQuotesType.disabled,
-                    key: const Key('unlock-pin'),
-                    controller: pin,
-                    enabled: !waiting,
-                    autofocus: setup,
-                    obscureText: true,
-                    obscuringCharacter: '●',
-                    enableSuggestions: false,
-                    autocorrect: false,
-                    enableInteractiveSelection: setup,
-                    showCursor: setup,
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(fontSize: 28, letterSpacing: 18),
-                    maxLength: lock.pinLength,
-                    keyboardType: setup
-                        ? TextInputType.number
-                        : TextInputType.none,
-                    inputFormatters: [
-                      pinEditing,
-                      FilteringTextInputFormatter.digitsOnly,
-                    ],
-                    onChanged: (_) {
-                      if (error != null) setState(() => error = null);
-                    },
-                    onSubmitted: (_) {
-                      if (!setup &&
-                          !waiting &&
-                          pin.text.length == lock.pinLength) {
-                        final value = pin.text;
-                        run(() => lock.unlockPin(value));
-                      }
-                    },
-                    decoration: const InputDecoration(counterText: ''),
-                  ),
-                  if (setup) ...[
-                    const SizedBox(height: 16),
-                    TextField(
-                      enableIMEPersonalizedLearning: false,
-                      smartDashesType: SmartDashesType.disabled,
-                      smartQuotesType: SmartQuotesType.disabled,
-                      key: const Key('confirm-pin'),
-                      controller: confirmation,
-                      enabled: !waiting,
-                      obscureText: true,
-                      enableSuggestions: false,
-                      autocorrect: false,
-                      maxLength: 4,
-                      keyboardType: TextInputType.number,
-                      inputFormatters: [
-                        confirmEditing,
-                        FilteringTextInputFormatter.digitsOnly,
-                      ],
-                      decoration: InputDecoration(
-                        labelText: a.tr('Confirm PIN'),
-                        counterText: '',
-                      ),
-                    ),
-                    if (lock.biometricAvailable)
-                      SwitchListTile(
-                        contentPadding: EdgeInsets.zero,
-                        title: const LocalizedText('Fingerprint'),
-                        value: fingerprint,
-                        onChanged: waiting
-                            ? null
-                            : (v) => setState(() => fingerprint = v),
-                      ),
-                  ] else ...[
-                    const SizedBox(height: 12),
-                    for (final row in [
-                      ['1', '2', '3'],
-                      ['4', '5', '6'],
-                      ['7', '8', '9'],
-                      ['', '0', '⌫'],
-                    ])
-                      Padding(
-                        padding: EdgeInsets.symmetric(
-                          vertical: compact ? 2 : 5,
+              constraints: const BoxConstraints(maxWidth: 480),
+              child: LayoutBuilder(
+                builder: (context, box) {
+                  final compact = box.maxHeight < 710;
+                  return SingleChildScrollView(
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(minHeight: box.maxHeight),
+                      child: Padding(
+                        padding: EdgeInsets.fromLTRB(
+                          22,
+                          compact ? 12 : 28,
+                          22,
+                          8,
                         ),
-                        child: Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                            for (final value in row)
-                              SizedBox(
-                                width: 70,
-                                height: compact ? 48 : 62,
-                                child: value.isEmpty
-                                    ? const SizedBox.shrink()
-                                    : TextButton(
-                                        key: Key('pin-key-$value'),
-                                        style: TextButton.styleFrom(
-                                          shape: const CircleBorder(),
-                                          backgroundColor: Theme.of(c)
-                                              .colorScheme
-                                              .primary
-                                              .withValues(alpha: .07),
+                            Flex(
+                              direction: compact
+                                  ? Axis.horizontal
+                                  : Axis.vertical,
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                Container(
+                                  width: compact ? 46 : 88,
+                                  height: compact ? 46 : 88,
+                                  padding: EdgeInsets.all(compact ? 5 : 10),
+                                  decoration: BoxDecoration(
+                                    color: Colors.white,
+                                    borderRadius: BorderRadius.circular(
+                                      compact ? 14 : 26,
+                                    ),
+                                    boxShadow: const [
+                                      BoxShadow(
+                                        color: Color(0x13005343),
+                                        blurRadius: 18,
+                                        offset: Offset(0, 6),
+                                      ),
+                                    ],
+                                  ),
+                                  child: Image.asset('assets/sher.png'),
+                                ),
+                                const SizedBox(width: 12, height: 12),
+                                Text(
+                                  a.ur ? 'شیر فارمیسی' : 'Sher Pharmacy',
+                                  style: TextStyle(
+                                    fontSize: compact ? 21 : 26,
+                                    fontWeight: FontWeight.w800,
+                                    color: a.dark
+                                        ? Colors.white
+                                        : const Color(0xff0c2247),
+                                  ),
+                                ),
+                              ],
+                            ),
+                            Padding(
+                              padding: const EdgeInsets.only(top: 16),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  LocalizedText(
+                                    setup
+                                        ? 'Create 4-digit PIN'
+                                        : 'Current PIN',
+                                    textAlign: TextAlign.center,
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.w600,
+                                      fontSize: 23,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 15),
+                                  if (!setup) ...[
+                                    Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                        vertical: 12,
+                                      ),
+                                      child: Row(
+                                        key: const Key('unlock-pin'),
+                                        mainAxisAlignment:
+                                            MainAxisAlignment.center,
+                                        children: [
+                                          for (
+                                            var i = 0;
+                                            i < lock.pinLength;
+                                            i++
+                                          )
+                                            Padding(
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                    horizontal: 6,
+                                                  ),
+                                              child: Icon(
+                                                i < pin.text.length
+                                                    ? Icons.circle
+                                                    : Icons.circle_outlined,
+                                                size: 25,
+                                                color: a.dark
+                                                    ? Colors.white
+                                                    : const Color(0xff0c2247),
+                                              ),
+                                            ),
+                                        ],
+                                      ),
+                                    ),
+                                    Directionality(
+                                      textDirection: TextDirection.ltr,
+                                      child: Column(
+                                        children: [
+                                          for (final row in [
+                                            '123',
+                                            '456',
+                                            '789',
+                                            'x0<',
+                                          ])
+                                            Row(
+                                              children: [
+                                                for (final digit in row.split(
+                                                  '',
+                                                ))
+                                                  Expanded(
+                                                    child: SizedBox(
+                                                      height:
+                                                          MediaQuery.sizeOf(
+                                                                c,
+                                                              ).height <
+                                                              680
+                                                          ? 54
+                                                          : 68,
+                                                      child: TextButton(
+                                                        key: Key(
+                                                          'edit-pin-$digit',
+                                                        ),
+                                                        onPressed: waiting
+                                                            ? null
+                                                            : () => setState(() {
+                                                                error = null;
+                                                                if (digit ==
+                                                                    'x') {
+                                                                  pin.clear();
+                                                                } else if (digit ==
+                                                                    '<') {
+                                                                  if (pin
+                                                                      .text
+                                                                      .isNotEmpty)
+                                                                    pin.text = pin
+                                                                        .text
+                                                                        .substring(
+                                                                          0,
+                                                                          pin.text.length -
+                                                                              1,
+                                                                        );
+                                                                } else if (pin
+                                                                        .text
+                                                                        .length <
+                                                                    lock.pinLength) {
+                                                                  pin.text +=
+                                                                      digit;
+                                                                }
+                                                              }),
+                                                        child: digit == '<'
+                                                            ? const Icon(
+                                                                Icons
+                                                                    .backspace_outlined,
+                                                                size: 26,
+                                                              )
+                                                            : digit == 'x'
+                                                            ? const Icon(
+                                                                Icons.clear,
+                                                                size: 26,
+                                                              )
+                                                            : Text(
+                                                                digit,
+                                                                style: const TextStyle(
+                                                                  fontSize: 30,
+                                                                  fontWeight:
+                                                                      FontWeight
+                                                                          .w600,
+                                                                ),
+                                                              ),
+                                                      ),
+                                                    ),
+                                                  ),
+                                              ],
+                                            ),
+                                        ],
+                                      ),
+                                    ),
+                                  ] else
+                                    TextField(
+                                      enableIMEPersonalizedLearning: false,
+                                      smartDashesType: SmartDashesType.disabled,
+                                      smartQuotesType: SmartQuotesType.disabled,
+                                      key: const Key('unlock-pin'),
+                                      controller: pin,
+                                      enabled: !waiting,
+                                      obscureText: true,
+                                      enableSuggestions: false,
+                                      autocorrect: false,
+                                      maxLength: lock.pinLength,
+                                      keyboardType: TextInputType.number,
+                                      textInputAction: TextInputAction.next,
+                                      inputFormatters: [
+                                        pinEditing,
+                                        FilteringTextInputFormatter.digitsOnly,
+                                      ],
+                                      onChanged: (_) {
+                                        if (error != null)
+                                          setState(() => error = null);
+                                      },
+                                      decoration: InputDecoration(
+                                        labelText: a.tr(
+                                          setup ? 'New PIN' : 'Current PIN',
                                         ),
-                                        onPressed: waiting
+                                        counterText: '',
+                                      ),
+                                    ),
+                                  if (setup) ...[
+                                    const SizedBox(height: 16),
+                                    TextField(
+                                      enableIMEPersonalizedLearning: false,
+                                      smartDashesType: SmartDashesType.disabled,
+                                      smartQuotesType: SmartQuotesType.disabled,
+                                      key: const Key('confirm-pin'),
+                                      controller: confirmation,
+                                      enabled: !waiting,
+                                      obscureText: true,
+                                      enableSuggestions: false,
+                                      autocorrect: false,
+                                      maxLength: 4,
+                                      keyboardType: TextInputType.number,
+                                      textInputAction: TextInputAction.done,
+                                      inputFormatters: [
+                                        confirmEditing,
+                                        FilteringTextInputFormatter.digitsOnly,
+                                      ],
+                                      decoration: InputDecoration(
+                                        labelText: a.tr('Confirm PIN'),
+                                        counterText: '',
+                                      ),
+                                    ),
+                                    if (lock.biometricAvailable)
+                                      SwitchListTile(
+                                        contentPadding: EdgeInsets.zero,
+                                        title: const LocalizedText(
+                                          'Fingerprint',
+                                        ),
+                                        value: fingerprint,
+                                        onChanged: waiting
                                             ? null
-                                            : () {
-                                                if (value == '⌫') {
-                                                  if (pin.text.isNotEmpty) {
-                                                    setState(
-                                                      () => pin.text = pin.text
-                                                          .substring(
-                                                            0,
-                                                            pin.text.length - 1,
-                                                          ),
-                                                    );
-                                                  }
-                                                } else {
-                                                  digit(value, lock);
-                                                }
-                                              },
-                                        child: Text(
-                                          value,
-                                          style: const TextStyle(fontSize: 26),
+                                            : (v) => setState(
+                                                () => fingerprint = v,
+                                              ),
+                                      ),
+                                  ],
+                                  if (error != null)
+                                    Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                        vertical: 10,
+                                      ),
+                                      child: Text(
+                                        error!,
+                                        textAlign: TextAlign.center,
+                                        style: TextStyle(
+                                          color: Theme.of(c).colorScheme.error,
                                         ),
                                       ),
+                                    ),
+                                  const SizedBox(height: 14),
+                                  FilledButton.icon(
+                                    icon: const Icon(Icons.check),
+                                    key: const Key('unlock-submit'),
+                                    onPressed: waiting
+                                        ? null
+                                        : () {
+                                            final value = pin.text,
+                                                confirm = confirmation.text;
+                                            if (value.length !=
+                                                lock.pinLength) {
+                                              setState(
+                                                () => error =
+                                                    'Enter ${lock.pinLength} digits',
+                                              );
+                                              return;
+                                            }
+                                            run(
+                                              () => setup
+                                                  ? lock.setup(
+                                                      value,
+                                                      confirm,
+                                                      useBiometric: fingerprint,
+                                                    )
+                                                  : lock.unlockPin(value),
+                                            );
+                                          },
+                                    label: waiting
+                                        ? const SizedBox(
+                                            width: 22,
+                                            height: 22,
+                                            child: CircularProgressIndicator(
+                                              strokeWidth: 2,
+                                              color: Colors.white,
+                                            ),
+                                          )
+                                        : LocalizedText(
+                                            setup ? 'Save PIN' : 'Unlock',
+                                          ),
+                                  ),
+                                  if (!setup &&
+                                      lock.biometricEnabled &&
+                                      lock.biometricAvailable) ...[
+                                    const SizedBox(height: 12),
+                                    OutlinedButton.icon(
+                                      key: const Key('unlock-fingerprint'),
+                                      onPressed: waiting
+                                          ? null
+                                          : () => run(lock.unlockBiometric),
+                                      icon: const Icon(
+                                        Icons.fingerprint,
+                                        size: 28,
+                                      ),
+                                      label: const LocalizedText(
+                                        'Use fingerprint',
+                                      ),
+                                    ),
+                                  ],
+                                  if (!setup)
+                                    TextButton(
+                                      onPressed: waiting
+                                          ? null
+                                          : () async {
+                                              if (Firebase.apps.isEmpty) return;
+                                              final app = ref.read(appProvider);
+                                              lock.resetUser = FirebaseAuth
+                                                  .instance
+                                                  .currentUser
+                                                  ?.uid;
+                                              lock.clearSession();
+                                              await app.signOut();
+                                            },
+                                      child: const LocalizedText('Forgot PIN?'),
+                                    ),
+                                ],
                               ),
+                            ),
                           ],
                         ),
                       ),
-                  ],
-                  if (error != null)
-                    Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 10),
-                      child: Text(
-                        error!,
-                        textAlign: TextAlign.center,
-                        style: TextStyle(color: Theme.of(c).colorScheme.error),
-                      ),
                     ),
-                  const SizedBox(height: 14),
-                  FilledButton(
-                    key: const Key('unlock-submit'),
-                    onPressed: waiting
-                        ? null
-                        : () {
-                            final value = pin.text, confirm = confirmation.text;
-                            if (value.length != lock.pinLength) {
-                              setState(
-                                () => error = 'Enter ${lock.pinLength} digits',
-                              );
-                              return;
-                            }
-                            run(
-                              () => setup
-                                  ? lock.setup(
-                                      value,
-                                      confirm,
-                                      useBiometric: fingerprint,
-                                    )
-                                  : lock.unlockPin(value),
-                            );
-                          },
-                    child: waiting
-                        ? const SizedBox(
-                            width: 22,
-                            height: 22,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2,
-                              color: Colors.white,
-                            ),
-                          )
-                        : LocalizedText(setup ? 'Save PIN' : 'Unlock'),
-                  ),
-                  if (!setup &&
-                      lock.biometricEnabled &&
-                      lock.biometricAvailable) ...[
-                    const SizedBox(height: 12),
-                    OutlinedButton.icon(
-                      key: const Key('unlock-fingerprint'),
-                      onPressed: waiting
-                          ? null
-                          : () => run(lock.unlockBiometric),
-                      icon: const Icon(Icons.fingerprint, size: 28),
-                      label: const LocalizedText('Use fingerprint'),
-                    ),
-                  ],
-                  if (Firebase.apps.isNotEmpty)
-                    TextButton(
-                      onPressed: waiting
-                          ? null
-                          : () async {
-                              final app = ref.read(appProvider);
-                              lock.resetUser =
-                                  FirebaseAuth.instance.currentUser?.uid;
-                              lock.clearSession();
-                              await app.signOut();
-                            },
-                      child: const LocalizedText('Forgot PIN?'),
-                    ),
-                ],
+                  );
+                },
               ),
             ),
           ),
@@ -731,22 +862,23 @@ class _SecurityState extends ConsumerState<SecurityScreen> {
             children: [
               const Icon(Icons.fingerprint, size: 64, color: Color(0xff005bea)),
               const SizedBox(height: 14),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const LocalizedText('Fingerprint unlock'),
-                value: lock.biometricEnabled,
-                onChanged: lock.busy
-                    ? null
-                    : (v) => run(() => lock.setFingerprint(v)),
-              ),
+              if (lock.hasPin)
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const LocalizedText('Fingerprint unlock'),
+                  value: lock.biometricEnabled,
+                  onChanged: lock.busy
+                      ? null
+                      : (v) => run(() => lock.setFingerprint(v)),
+                ),
               const Divider(),
-              const LocalizedText(
-                'Change 4-digit PIN',
+              LocalizedText(
+                lock.hasPin ? 'Change 4-digit PIN' : 'Create 4-digit PIN',
                 style: TextStyle(fontWeight: FontWeight.w700, fontSize: 20),
               ),
               const SizedBox(height: 15),
               for (final f in [
-                (oldPin, 'Current PIN'),
+                if (lock.hasPin) (oldPin, 'Current PIN'),
                 (newPin, 'New PIN'),
                 (confirm, 'Confirm new PIN'),
               ])
@@ -762,6 +894,9 @@ class _SecurityState extends ConsumerState<SecurityScreen> {
                     obscureText: true,
                     maxLength: f.$1 == oldPin ? lock.pinLength : 4,
                     keyboardType: TextInputType.number,
+                    textInputAction: f.$1 == confirm
+                        ? TextInputAction.done
+                        : TextInputAction.next,
                     inputFormatters: [
                       editing[f.$1 == oldPin
                           ? 0
@@ -785,11 +920,15 @@ class _SecurityState extends ConsumerState<SecurityScreen> {
                 onPressed: lock.busy
                     ? null
                     : () => run(() async {
-                        await lock.changePin(
-                          oldPin.text,
-                          newPin.text,
-                          confirm.text,
-                        );
+                        if (!lock.hasPin) {
+                          await lock.setup(newPin.text, confirm.text);
+                        } else {
+                          await lock.changePin(
+                            oldPin.text,
+                            newPin.text,
+                            confirm.text,
+                          );
+                        }
                         oldPin.clear();
                         newPin.clear();
                         confirm.clear();
@@ -797,11 +936,12 @@ class _SecurityState extends ConsumerState<SecurityScreen> {
                 child: const LocalizedText('Save PIN'),
               ),
               const SizedBox(height: 15),
-              OutlinedButton.icon(
-                onPressed: lock.lock,
-                icon: const Icon(Icons.lock_outline),
-                label: Text(a.tr('Lock app')),
-              ),
+              if (lock.hasPin)
+                OutlinedButton.icon(
+                  onPressed: lock.lock,
+                  icon: const Icon(Icons.lock_outline),
+                  label: Text(a.tr('Lock app')),
+                ),
               if (!a.live)
                 TextButton(
                   onPressed: () async {

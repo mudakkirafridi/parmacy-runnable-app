@@ -1,6 +1,6 @@
 # Free Firebase operations - v2
 
-Project pharmacy-hisab-20261015-v2, Firestore (default) in Mumbai asia-south1, store family-pharmacy. No deployed Cloud Functions or Blaze upgrade. Free quotas apply.
+The default Firebase project is `sherparmacy`. It uses the `(default)` Firestore database in Mumbai (`asia-south1`) and the `family-pharmacy` store. The store starts with an empty ledger. The Spark plan and its free quotas apply.
 
 Only Firebase Authentication verifies passwords. Preserve the UID when changing credentials. A device PIN/fingerprint unlocks an existing session; a new or signed-out device still needs Firebase login. App Check enforcement is off, while Auth and restrictive rules are on.
 

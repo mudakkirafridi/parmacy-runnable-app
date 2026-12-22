@@ -48,8 +48,6 @@ class FirestoreRepository {
         return reverse(root, args);
       case 'correctExpense':
         return correctExpense(root, args);
-      case 'closeDay':
-        return closeDay(root, args);
       case 'saveOrder':
         final order = Json.from(args['order']);
         await root.collection('orders').doc(order['id']).set({
@@ -311,15 +309,11 @@ class FirestoreRepository {
     for (final item in effects.entries.where(
       (e) => e.key.startsWith('money:') && e.value != 0,
     )) {
-      t.set(
-        root.collection('accounts').doc(item.key.substring(6)),
-        {
-          'balance': FieldValue.increment(item.value as int),
-          'lastOperation': entry['id'],
-          'lastModule': entry['module'],
-        },
-        SetOptions(merge: true),
-      );
+      t.set(root.collection('accounts').doc(item.key.substring(6)), {
+        'balance': FieldValue.increment(item.value as int),
+        'lastOperation': entry['id'],
+        'lastModule': entry['module'],
+      }, SetOptions(merge: true));
     }
   }
 
@@ -548,28 +542,6 @@ class FirestoreRepository {
     moneyWrites(t, root, entry, effects);
     return {'id': entry['id']};
   });
-  Future<Json> closeDay(DocumentReference<Json> root, Json input) async =>
-      db.runTransaction((t) async {
-        final ref = root.collection('closures').doc(input['date']);
-        final previous = await t.get(ref);
-        if (previous.exists) throw StateError('Day already closed');
-        final cash = await t.get(root.collection('accounts').doc('cash'));
-        final control = root.collection('control').doc('periods');
-        await t.get(control);
-        final expected = cash.data()?['balance'] ?? 0;
-        final close = {
-          'date': input['date'],
-          'expected': expected,
-          'counted': input['counted'],
-          'difference': input['counted'] - expected,
-          'reason': input['reason'] ?? '',
-          'by': uid,
-          'at': FieldValue.serverTimestamp(),
-        };
-        t.set(ref, close);
-        t.set(control, {'lockedThrough': input['date']});
-        return {'ok': true};
-      });
   Future<Json> reconcile(DocumentReference<Json> root) async {
     final workspaceData = await workspace(root);
     if (workspaceData['member']['role'] != 'owner') {

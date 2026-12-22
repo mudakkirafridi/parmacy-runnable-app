@@ -2,7 +2,7 @@
     <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.USE_BIOMETRIC"/>
     <application
-        android:label="Pharmacy Hisab"
+        android:label="Sher Pharmacy"
         android:allowBackup="false"
         android:name="${applicationName}"
         android:icon="@drawable/ic_pharmacy">

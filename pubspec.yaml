@@ -16,7 +16,7 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 # https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
 # In Windows, build-name is used as the major, minor, and patch parts
 # of the product and file versions while build-number is used as the build suffix.
-version: 5.1.1+15
+version: 5.10.1+26
 
 environment:
   sdk: ^3.12.2
@@ -43,6 +43,7 @@ dependencies:
   shared_preferences: ^2.5.6
   intl: ^0.20.2
   uuid: ^4.6.0
+  web: ^1.1.1
   pdf: ^3.13.1
   printing: ^5.15.1
   share_plus: 13.3.1
@@ -76,6 +77,7 @@ flutter:
   # the material Icons class.
   uses-material-design: true
   assets:
+    - assets/sher.png
     - assets/transaction_types.json
     - assets/fonts/Inter.ttf
     - assets/fonts/Inter-Bold.ttf
@@ -86,6 +88,9 @@ flutter:
         - asset: assets/fonts/Inter.ttf
         - asset: assets/fonts/Inter-Bold.ttf
           weight: 700
+    - family: NotoUrdu
+      fonts:
+        - asset: assets/fonts/NotoNastaliqUrdu.ttf
     - family: NotoArabic
       fonts:
         - asset: assets/fonts/NotoSansArabic.ttf

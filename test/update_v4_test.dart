@@ -234,8 +234,9 @@ void main() {
       expect(find.text(bilingual('Add profile')), findsOneWidget);
       await tester.tap(find.text(bilingual('Add profile')));
       await tester.pumpAndSettle();
-      expect(find.byType(AlertDialog), findsOneWidget);
-      Navigator.of(tester.element(find.byType(AlertDialog))).pop();
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(find.byKey(const Key('profile-name')), findsOneWidget);
+      Navigator.of(tester.element(find.byKey(const Key('profile-name')))).pop();
       await tester.pumpAndSettle();
       router.go('/entry/salary_payment?party=staff');
       await tester.pumpAndSettle();

@@ -74,24 +74,20 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
+      expect(find.text('Forgot PIN?'), findsOneWidget);
+      expect(find.text('PIN & fingerprint'), findsNothing);
       for (var i = 0; i < 4; i++) {
-        await tester.tap(find.byKey(const Key('pin-key-9')));
+        await tester.tap(find.byKey(const Key('edit-pin-9')));
         await tester.pump();
       }
       expect(lock.locked, true);
       await tester.tap(find.byKey(const Key('unlock-submit')));
       await tester.pumpAndSettle();
       expect(find.text('Incorrect PIN'), findsOneWidget);
-      expect(
-        tester
-            .widget<TextField>(find.byKey(const Key('unlock-pin')))
-            .controller!
-            .text,
-        isEmpty,
-      );
+      expect(find.byIcon(Icons.circle_outlined), findsNWidgets(4));
       expect(lock.locked, true);
       for (final digit in ['0', '1', '2', '3']) {
-        await tester.tap(find.byKey(Key('pin-key-$digit')));
+        await tester.tap(find.byKey(Key('edit-pin-$digit')));
         await tester.pump();
       }
       await tester.tap(find.byKey(const Key('unlock-submit')));
@@ -113,6 +109,40 @@ void main() {
     },
   );
 
+  testWidgets('Security PIN fields accept edits inline without a sheet', (
+    t,
+  ) async {
+    final app = AppStore();
+    await t.runAsync(app.init);
+    final lock = AppLockController(
+      vault: fakes.MemoryVault(),
+      biometrics: fakes.FakeBiometric(),
+      iterations: 10,
+    );
+    await lock.bind('owner');
+    await lock.setup('1234', '1234');
+    await t.pumpWidget(
+      ProviderScope(
+        overrides: [
+          appProvider.overrideWith((r) => app),
+          appLockProvider.overrideWith((r) => lock),
+        ],
+        child: const MaterialApp(home: SecurityScreen()),
+      ),
+    );
+    for (final field in find.byType(TextField).evaluate().toList()) {
+      final target = find.byWidget(field.widget);
+      await t.ensureVisible(target);
+      await t.pumpAndSettle();
+      await t.tap(target);
+      await t.pumpAndSettle();
+      expect(find.byType(BottomSheet), findsNothing);
+      for (final value in ['1234', '1', '17']) {
+        await t.enterText(target, value);
+      }
+      expect(t.widget<TextField>(target).controller!.text, '17');
+    }
+  });
   testWidgets('setup mismatch clears both PINs and successful retry saves', (
     tester,
   ) async {
@@ -134,9 +164,7 @@ void main() {
           appProvider.overrideWith((ref) => app),
           appLockProvider.overrideWith((ref) => lock),
         ],
-        child: const MaterialApp(
-          home: AppAccessGate(login: login, child: Text('Private home')),
-        ),
+        child: const MaterialApp(home: UnlockScreen()),
       ),
     );
     await tester.pumpAndSettle();

@@ -50,6 +50,10 @@ void main() {
       expect(b.locked, false);
       await b.bind('other-user');
       expect(b.needsSetup, true);
+      expect(b.locked, false);
+      b.lock();
+      expect(b.locked, false);
+      await b.bind('first');
       expect(b.locked, true);
     },
   );

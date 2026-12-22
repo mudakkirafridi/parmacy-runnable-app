@@ -19,6 +19,29 @@ final appProvider = ChangeNotifierProvider<AppStore>(
   (ref) => throw UnimplementedError(),
 );
 
+const salaryBases = ['Daily', 'Weekly', 'Monthly'];
+String staffBasis(Json? profile) {
+  final basis = profile?['basis'];
+  return salaryBases.contains(basis) ? basis as String : 'Monthly';
+}
+
+String salaryPeriodFor(String basis, String day) {
+  final d = DateTime.parse('${day}T00:00:00Z');
+  if (d.toIso8601String().substring(0, 10) != day)
+    throw StateError('Invalid salary date');
+  switch (basis) {
+    case 'Daily':
+      return day;
+    case 'Weekly':
+      final monday = d.subtract(Duration(days: d.weekday - DateTime.monday));
+      return 'W-${monday.toIso8601String().substring(0, 10)}';
+    case 'Monthly':
+      return day.substring(0, 7);
+    default:
+      throw StateError('Invalid salary basis');
+  }
+}
+
 class AppStore extends ChangeNotifier with WidgetsBindingObserver {
   final Duration syncTimeout;
   AppStore({this.syncTimeout = const Duration(seconds: 15)});
@@ -50,8 +73,8 @@ class AppStore extends ChangeNotifier with WidgetsBindingObserver {
   String storeId = '';
   String get uid =>
       live ? FirebaseAuth.instance.currentUser?.uid ?? 'signed-out' : 'demo';
-  String get cacheKey => 'workspace-v2-$uid-$storeId';
-  String get draftKey => 'drafts-v2-$uid-$storeId';
+  String get cacheKey => 'workspace-v3-$uid-$storeId';
+  String get draftKey => 'drafts-v3-$uid-$storeId';
   bool get owner => member['role'] == 'owner';
   bool can(String module) =>
       !live ||
@@ -80,8 +103,11 @@ class AppStore extends ChangeNotifier with WidgetsBindingObserver {
     if (Firebase.apps.isNotEmpty) {
       WidgetsBinding.instance.addObserver(this);
       _observing = true;
-      _autoSync = Timer.periodic(const Duration(seconds: 20), (_) {
-        if (live && pendingUploads.isNotEmpty) unawaited(syncUploads());
+      _autoSync = Timer.periodic(const Duration(seconds: 8), (_) {
+        if (live &&
+            pendingUploads.isNotEmpty &&
+            pendingUploads.first['failed'] != true)
+          unawaited(syncUploads());
       });
     }
     prefs = await SharedPreferences.getInstance();
@@ -154,6 +180,25 @@ class AppStore extends ChangeNotifier with WidgetsBindingObserver {
       for (final e in (x['profiles'] as List? ?? []))
         '${e['id']}': Json.from(e),
     }.values.toList();
+    // Keep the original journal and its identifiers intact. Only the initial
+    // sample batch has these display prefixes.
+    for (final record in [...entries, ...profiles, ...orders]) {
+      if (!'${record['id']}'.startsWith('test-pad52-')) continue;
+      for (final key in [
+        'name',
+        'partyName',
+        'staffName',
+        'companyName',
+        'notes',
+      ]) {
+        final value = record[key];
+        if (value is String) {
+          record[key] = value
+              .replaceFirst(RegExp(r'^TEST - '), '')
+              .replaceFirst(RegExp(r' \(TEST\)$'), '');
+        }
+      }
+    }
     settings = Json.from(x['config'] ?? x['settings']);
     if (x['member'] != null) member = Json.from(x['member']);
     allowed = List<String>.from(x['allowed'] ?? []);
@@ -204,6 +249,7 @@ class AppStore extends ChangeNotifier with WidgetsBindingObserver {
   }
 
   Future<void> discardDraft(String id) async {
+    if (!drafts.any((e) => e['id'] == id)) return;
     drafts.removeWhere((e) => e['id'] == id);
     await prefs.setString(draftKey, jsonEncode(drafts));
     notifyListeners();
@@ -284,7 +330,6 @@ class AppStore extends ChangeNotifier with WidgetsBindingObserver {
       error = e is TimeoutException
           ? 'Sync took too long. Check your internet and tap Retry.'
           : 'Data could not sync. Check your connection or pharmacy access and tap Retry.';
-      debugPrint('Workspace sync failed: $e');
     } finally {
       if (version == _workspaceVersion && live) {
         syncing = false;
@@ -293,7 +338,7 @@ class AppStore extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
-  Future<void> submit(Json x) async {
+  Future<void> submit(Json x, {int paidNow = 0}) async {
     if (entries.any((e) => e['id'] == x['id'])) {
       unawaited(syncUploads());
       await discardDraft(x['id']);
@@ -310,7 +355,7 @@ class AppStore extends ChangeNotifier with WidgetsBindingObserver {
       if (person == null) throw StateError('Select an active owner');
       x = {...x, 'ownerShareBps': person['shareBps']};
     }
-    final parts = salaryParts(x);
+    final parts = postingParts(x, paidNow);
     await _saveFinancial([
       for (final part in parts)
         {
@@ -386,9 +431,36 @@ class AppStore extends ChangeNotifier with WidgetsBindingObserver {
     ];
   }
 
-  void previewEntry(Json input) {
+  List<Json> postingParts(Json input, int paidNow) {
+    if (paidNow == 0) return salaryParts(input);
+    if (input['type'] != 'supplier_bill' ||
+        paidNow < 0 ||
+        paidNow > input['amount']) {
+      throw StateError('Paid now must be between zero and the bill total');
+    }
+    return [
+      input,
+      {
+        'id': '${input['id']}-paid',
+        'type': 'supplier_payment',
+        'party': input['party'],
+        'partyName': input['partyName'] ?? name(input['party']),
+        'date': input['date'],
+        'amount': paidNow,
+        'account': input['account'],
+        if (input['channel'] != null) 'channel': input['channel'],
+        'reference': input['reference'],
+        'notes': input['notes'] ?? '',
+        'allocations': [
+          {'id': input['id'], 'amount': paidNow},
+        ],
+      },
+    ];
+  }
+
+  void previewEntry(Json input, {int paidNow = 0}) {
     var next = state;
-    for (final part in salaryParts(input)) {
+    for (final part in postingParts(input, paidNow)) {
       next = ledger.post(next, part)['state'];
     }
   }
@@ -546,7 +618,15 @@ class AppStore extends ChangeNotifier with WidgetsBindingObserver {
 
   Future<void> _saveFinancial(List<Json> operations) async {
     if (busy) throw StateError('Submission in progress');
-    final previous = clone(snapshot());
+    // Ledger.post/reverse return new state maps. Only linked orders and
+    // originals being reversed are modified in place.
+    final originals = {for (final op in operations) op['value']['original']};
+    final priorState = state;
+    final priorEntries = [
+      for (final e in entries) originals.contains(e['id']) ? Json.from(e) : e,
+    ];
+    final priorOrders = orders.map(Json.from).toList();
+    final priorQueue = [...pendingUploads];
     final scope = cacheKey;
     busy = true;
     notifyListeners();
@@ -559,10 +639,10 @@ class AppStore extends ChangeNotifier with WidgetsBindingObserver {
       await persist();
     } catch (_) {
       if (scope == cacheKey) {
-        pendingUploads = (previous['pendingUploads'] as List)
-            .map((e) => Json.from(e))
-            .toList();
-        restore(previous);
+        state = priorState;
+        entries = priorEntries;
+        orders = priorOrders;
+        pendingUploads = priorQueue;
       }
       rethrow;
     } finally {
@@ -625,48 +705,66 @@ class AppStore extends ChangeNotifier with WidgetsBindingObserver {
     await _saveLocalMutation('saveOrder', 'order', order);
   }
 
+  bool hasSalaryPeriod(String staff, String period) => entries.any(
+    (e) =>
+        e['type'] == 'salary_accrual' &&
+        e['party'] == staff &&
+        e['reference'] == period &&
+        e['reversedBy'] == null,
+  );
+
+  Json salaryAccrual(Json profile, String period, int amount, {String? date}) {
+    final basis = staffBasis(profile);
+    if (amount <= 0 || amount > 900000000000)
+      throw StateError('Enter a positive salary');
+    final day =
+        date ??
+        (period == salaryPeriodFor(basis, today())
+            ? today()
+            : switch (basis) {
+                'Weekly' => period.replaceFirst('W-', ''),
+                'Daily' => period,
+                _ => '$period-01',
+              });
+    if (day.compareTo(today()) > 0 || salaryPeriodFor(basis, day) != period)
+      throw StateError('Choose a current or past salary period');
+    if (hasSalaryPeriod(profile['id'], period))
+      throw StateError(
+        'Salary already recorded for this period. Edit it in staff history.',
+      );
+    final baseId = 'salary-${profile['id']}-$period';
+    return {
+      'id': entries.any((e) => e['id'] == baseId)
+          ? '$baseId-${const Uuid().v4()}'
+          : baseId,
+      'type': 'salary_accrual',
+      'party': profile['id'],
+      'date': day,
+      'reference': period,
+      'basis': basis,
+      'amount': amount,
+      'notes': '$basis salary · $period',
+      'allocations': <Json>[],
+    };
+  }
+
   Future<void> saveStaffProfile(
     Json profile, {
     String? salaryPeriod,
     int? salaryAmount,
+    String? salaryDate,
   }) async {
-    if (salaryPeriod != null &&
-        (salaryAmount == null ||
-            salaryAmount <= 0 ||
-            salaryAmount > 900000000000)) {
-      throw StateError('Enter salary for the selected month');
-    }
-    if (salaryPeriod != null &&
-        (!RegExp(r'^\d{4}-(0[1-9]|1[0-2])$').hasMatch(salaryPeriod) ||
-            salaryPeriod.compareTo(today().substring(0, 7)) > 0)) {
-      throw StateError('Choose a valid current or past salary month');
-    }
+    final accrual = salaryPeriod == null
+        ? null
+        : salaryAccrual(
+            profile,
+            salaryPeriod,
+            salaryAmount ?? 0,
+            date: salaryDate,
+          );
+    if (accrual != null) previewEntry(accrual);
     await saveProfile(profile);
-    if (salaryPeriod != null) {
-      final baseId = 'salary-${profile['id']}-$salaryPeriod';
-      final id =
-          entries.any((e) => e['id'] == baseId && e['reversedBy'] != null)
-          ? '$baseId-${const Uuid().v4()}'
-          : baseId;
-      final existing = entries
-          .where((e) => e['id'] == id && e['reversedBy'] == null)
-          .firstOrNull;
-      if (existing != null) {
-        throw StateError(
-          'This month is already recorded. Reverse the old salary entry before changing it.',
-        );
-      }
-      await submit({
-        'id': id,
-        'type': 'salary_accrual',
-        'party': profile['id'],
-        'date': today(),
-        'reference': salaryPeriod,
-        'amount': salaryAmount,
-        'notes': 'Salary set from staff profile',
-        'allocations': [],
-      });
-    }
+    if (accrual != null) await submit(accrual);
   }
 
   String normalizeName(String name) =>
@@ -971,42 +1069,58 @@ class AppStore extends ChangeNotifier with WidgetsBindingObserver {
     }
   }
 
-  Future<void> closeDay(String date, int counted, String reason) async {
-    if (live) {
-      await call('closeDay', {
-        'date': date,
-        'counted': counted,
-        'reason': reason,
-      });
-      await refresh(afterWrite: true);
-    } else {
-      if (state['closed'][date] != null) throw StateError('Day already closed');
-      final expected = entries
-          .where((e) => (e['date'] as String).compareTo(date) <= 0)
-          .fold<int>(
-            0,
-            (sum, e) =>
-                sum + ((e['effects'] as Json)['money:cash'] as int? ?? 0),
-          );
-      if (counted != expected && reason.trim().isEmpty) {
-        throw StateError('Explain the difference');
-      }
-      state['closed'][date] = {
-        'expected': expected,
-        'counted': counted,
-        'difference': counted - expected,
-        'reason': reason,
-        'by': 'demo-owner',
-        'at': DateTime.now().toUtc().toIso8601String(),
-      };
-      await persist();
-      notifyListeners();
-    }
+  // A count is an observation, never a cash transaction or a period lock.
+  int? drawerCount(String date) =>
+      state['closed']?[date]?['counted'] as int? ??
+      prefs.getInt('drawer-$cacheKey-$date');
+
+  Future<void> saveDrawerCount(String date, int amount) async {
+    if (!owner) throw StateError('Owner access required');
+    if ((state['closed'] as Json).keys.any((d) => d.compareTo(date) >= 0))
+      throw StateError('Day already closed');
+    if (amount < 0 || amount > 900000000000)
+      throw StateError('Enter a valid amount');
+    if (!await prefs.setInt('drawer-$cacheKey-$date', amount))
+      throw StateError('Unable to save cash count');
+    notifyListeners();
+  }
+
+  Json? computerSale(String date) => entries
+      .where(
+        (e) =>
+            e['date'] == date &&
+            ['daily_sale_cash', 'daily_sales'].contains(e['type']) &&
+            e['reversedBy'] == null &&
+            entryVisible(e),
+      )
+      .firstOrNull;
+
+  Future<void> editComputerSale(Json sale, int amount) async {
+    if (computerSale(sale['date'])?['id'] != sale['id'])
+      throw StateError('Sale changed. Reopen the entry.');
+    if (amount == sale['amount']) return;
+    final replacement = replacementInput(
+      sale,
+      amount: amount,
+      date: sale['date'],
+      reference: sale['reference'] ?? '',
+      notes: sale['notes'] ?? '',
+      account: sale['account'] ?? 'cash',
+      party: sale['party'] ?? '',
+      category: '',
+    );
+    await correctExpense(sale, replacement, 'Computer sale updated');
   }
 
   void toggleLanguage() {
     ur = !ur;
     prefs.setBool('urdu', ur);
+    notifyListeners();
+  }
+
+  bool get showPreviousDays => prefs.getBool('history-$cacheKey') ?? true;
+  Future<void> setPreviousDays(bool show) async {
+    await prefs.setBool('history-$cacheKey', show);
     notifyListeners();
   }
 
@@ -1020,11 +1134,12 @@ class AppStore extends ChangeNotifier with WidgetsBindingObserver {
   int total(String prefix) => ((state['balances'] ?? {}) as Json).entries
       .where((e) => e.key.startsWith(prefix))
       .fold(0, (a, e) => a + (e.value as int));
-  String name(String? id) =>
-      profiles.where((p) => p['id'] == id).firstOrNull?['name'] ??
-      owners.where((o) => o['id'] == id).firstOrNull?['name'] ??
-      id ??
-      '';
+  String name(String? id) => id == 'anonymous-zakat'
+      ? tr('Zakat')
+      : profiles.where((p) => p['id'] == id).firstOrNull?['name'] ??
+            owners.where((o) => o['id'] == id).firstOrNull?['name'] ??
+            id ??
+            '';
   List<Json> people(String module) => module == 'owner'
       ? owners
       : profiles
@@ -1200,6 +1315,13 @@ class AppStore extends ChangeNotifier with WidgetsBindingObserver {
   List<Json> get owners => (settings['owners'] as List? ?? defaultOwners())
       .map((e) => Json.from(e))
       .toList();
+  Set<String> get hiddenEntryIds => {
+    for (final e in entries) ...[
+      if ((e['replaces'] ?? e['editedFrom']) != null)
+        (e['replaces'] ?? e['editedFrom']) as String,
+      if (e['editReversal'] != null) e['editReversal'] as String,
+    ],
+  };
   bool entryVisible(Json entry) {
     if (entry['correctionReversal'] == true) return false;
     return !entries.any(
@@ -1250,6 +1372,8 @@ class AppStore extends ChangeNotifier with WidgetsBindingObserver {
       'party': party,
       if (party.isNotEmpty) 'partyName': name(party),
       'account': account,
+      if (account == 'bank' && original['channel'] != null)
+        'channel': original['channel'],
       'target': original['target'] ?? 'bank',
       if (original['type'] == 'expense') 'category': category,
       'reference': reference,

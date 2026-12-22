@@ -386,10 +386,18 @@ void main() {
       router.go('/reports?module=all');
       await tester.pumpAndSettle();
       expect(find.text(bilingual('Share picture')), findsNothing);
+      await tester.tap(find.byIcon(Icons.share_outlined));
+      await tester.pumpAndSettle();
       expect(find.text(bilingual('Share PDF')), findsOneWidget);
+      Navigator.of(tester.element(find.text(bilingual('Share PDF')))).pop();
+      await tester.pumpAndSettle();
       router.go('/reports?module=loans');
       await tester.pumpAndSettle();
+      await tester.tap(find.byIcon(Icons.share_outlined));
+      await tester.pumpAndSettle();
       expect(find.text(bilingual('Share picture')), findsOneWidget);
+      Navigator.of(tester.element(find.text(bilingual('Share picture')))).pop();
+      await tester.pumpAndSettle();
       router.go('/more');
       await tester.pumpAndSettle();
       expect(find.text('Synced'), findsNothing);

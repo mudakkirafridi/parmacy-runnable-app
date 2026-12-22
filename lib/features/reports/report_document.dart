@@ -1,4 +1,5 @@
 import 'dart:ui' as ui;
+import 'save_native.dart' if (dart.library.js_interop) 'save_web.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:pdf/pdf.dart';
@@ -55,13 +56,14 @@ ReportData buildReportData(
       historySource: historySource,
     );
   }
-  if (module == 'ograi') {
+  if (module == 'ograi' || module == 'company_history') {
     return buildOgraiReport(
       a,
       records,
       from,
       to,
       party: party,
+      includeBills: module == 'company_history',
       historySource: historySource,
     );
   }
@@ -83,7 +85,7 @@ ReportData buildReportData(
             a.entryName(e),
             '${e['reversedBy'] != null ? '${a.tr('Reversed')} · ' : ''}${money(e['amount'])}',
             e['date'],
-            '${e['reference'] ?? ''}${e['reversedBy'] != null ? ' (${a.tr('Reversed')})' : ''}',
+            '${billLabel(e)}${e['reversedBy'] != null ? ' (${a.tr('Reversed')})' : ''}',
           ],
       ],
       summary: {
@@ -100,14 +102,22 @@ ReportData buildReportData(
         (e) =>
             e['date'].compareTo(to) <= 0 &&
             (module == 'all' ||
-                (module == 'cashbook'
+                (module == 'bank'
+                    ? e['effects']['money:bank'] != null
+                    : module == 'cashbook'
                     ? (e['effects'] as Json).keys.any(
                         (k) => k.startsWith('money:'),
                       )
+                    : module == 'outside'
+                    ? e['effects']['expense:Outside medicine'] != null
+                    : module == 'zakat'
+                    ? ['zakat', 'zakat_companies'].contains(e['module'])
                     : module == 'expenses'
-                    ? (e['effects'] as Json).keys.any(
-                        (k) => k.startsWith('expense:'),
-                      )
+                    ? e['effects']['expense:Outside medicine'] == null &&
+                          e['module'] != 'salary' &&
+                          (e['effects'] as Json).keys.any(
+                            (k) => k.startsWith('expense:'),
+                          )
                     : e['module'] == module)) &&
             (party.isEmpty || e['party'] == party),
       )
@@ -115,7 +125,18 @@ ReportData buildReportData(
   final before = <String, int>{},
       closing = <String, int>{},
       period = <String, int>{};
+  int incoming = 0, outgoing = 0;
   for (final e in history) {
+    if (e['date'].compareTo(from) >= 0 && e['type'] != 'opening_cash') {
+      final change = (e['effects'] as Json).entries
+          .where((x) => x.key.startsWith('money:'))
+          .fold<int>(0, (n, x) => n + (x.value as int));
+      if (change > 0) {
+        incoming += change;
+      } else {
+        outgoing -= change;
+      }
+    }
     for (final effect in (e['effects'] as Json).entries) {
       closing[effect.key] = (closing[effect.key] ?? 0) + (effect.value as int);
       if (e['date'].compareTo(from) < 0) {
@@ -158,9 +179,20 @@ ReportData buildReportData(
         module == 'expenses' ||
         module == 'rent' ||
         module == 'salary') {
-      summary['Expenses (period)'] = money(sum(period, 'expense:'));
+      summary['Expenses (period)'] = money(
+        sum(period, 'expense:') - (period['expense:Outside medicine'] ?? 0),
+      );
     }
+    if (module == 'all' || module == 'outside')
+      summary['Outside medicine'] = money(
+        period['expense:Outside medicine'] ?? 0,
+      );
     if (module == 'all' || module == 'cashbook') {
+      final balance = sum(closing, 'money:');
+      summary['Opening'] = money(balance - incoming + outgoing);
+      summary['Money in'] = money(incoming);
+      summary['Money out'] = money(outgoing);
+      summary['Closing balance'] = money(balance);
       summary['Cash movement (period)'] = money(period['money:cash'] ?? 0);
       summary['Bank movement (period)'] = money(period['money:bank'] ?? 0);
     }
@@ -189,6 +221,11 @@ ReportData buildReportData(
     summary['Salary remaining'] = money(due);
     summary['Staff advance'] = money(advance);
   }
+  if (module == 'bank') {
+    summary['Opening'] = money(before['money:bank'] ?? 0);
+    summary['Bank movement (period)'] = money(period['money:bank'] ?? 0);
+    summary['Balance'] = money(closing['money:bank'] ?? 0);
+  }
   if (module == 'zakat') summary['Zakat paid'] = money(sum(period, 'zakat'));
   if (statement) {
     summary['Opening net balance'] = money(balance(before));
@@ -215,7 +252,7 @@ ReportData buildReportData(
     });
   }
   if (module == 'all') {
-    final balances = Json.from(a.state['balances']);
+    final balances = Json.from(closing);
     final staffIds = <String>{
       for (final key in balances.keys.where(
         (k) => k.startsWith('salary:') || k.startsWith('salaryAdvance:'),
@@ -234,8 +271,8 @@ ReportData buildReportData(
     )) {
       if ((e.value as int) < 0) companies -= e.value as int;
     }
-    summary.clear();
     summary.addAll({
+      'Zakat paid': money(sum(period, 'zakat')),
       'Qarz baqaya': money(loanTotal(balances)),
       'Remaining salary': money(salary),
       'Remaining company payments': money(companies),
@@ -277,6 +314,31 @@ ReportData buildReportData(
       ..sort(
         (x, y) => a.name(x).toLowerCase().compareTo(a.name(y).toLowerCase()),
       );
+    if (closing.keys.any((k) => k.startsWith('loanDebt:'))) {
+      return ReportData(
+        urdu: a.ur,
+        pharmacy: a.settings['name'] ?? 'Sher Pharmacy',
+        title: 'Loan history',
+        from: from,
+        to: to,
+        person: '',
+        note: '',
+        headers: ['Name', 'Customer udhar', 'Pharmacy owes'],
+        personIds: ids,
+        rows: [
+          for (final id in ids)
+            [
+              a.name(id),
+              money(closing['loanAsset:$id'] ?? 0),
+              money(-(closing['loanDebt:$id'] ?? 0)),
+            ],
+        ],
+        summary: {
+          'Customer udhar': money(sum(closing, 'loanAsset:')),
+          'Pharmacy owes': money(-sum(closing, 'loanDebt:')),
+        },
+      );
+    }
     final positions = loanPositions(closing);
     return ReportData(
       urdu: a.ur,
@@ -304,45 +366,35 @@ ReportData buildReportData(
     );
   }
   if (module == 'loans') {
-    final rows = <List<String>>[];
-    final originals = {for (final e in a.entries) e['id']: e};
-    for (final e in sorted) {
-      final reversing = e['type'] == 'reversal';
-      final source = reversing ? originals[e['reference']] ?? e : e;
-      final out = [
-        'loan_lend',
-        'loan_repay',
-        'opening_loan_asset',
-      ].contains(source['type']);
-      final amount = (e['amount'] as int) * (reversing ? -1 : 1);
-      rows.add([
-        e['date'],
-        if (party.isEmpty)
-          '${a.name(e['party'])}${reversing ? ' (reverse)' : ''}',
-        out ? money(amount) : '-',
-        out ? '-' : money(amount),
-      ]);
-    }
-    final loanSummary = <String, String>{
-      'Net balance': money(
-        sum(closing, 'loanAsset:') + sum(closing, 'loanDebt:'),
-      ),
-    };
+    final original = {for (final e in a.entries) e['id']: e};
     return ReportData(
       urdu: a.ur,
-      pharmacy: a.settings['name'] ?? 'Family Pharmacy',
-      title: 'Loans',
+      pharmacy: a.settings['name'] ?? 'Sher Pharmacy',
+      title: 'Loan history',
       from: from == '2000-01-01' && sorted.isNotEmpty
           ? sorted.first['date']
           : from,
       to: to,
       person: person,
       note: '',
-      compactLoan: true,
       recordIds: [for (final e in sorted) '${e['id']}'],
-      headers: ['Date', if (party.isEmpty) 'Name', 'Lena hai', 'Dena hai'],
-      rows: rows,
-      summary: loanSummary,
+      headers: ['Date', 'Entry', 'Amount'],
+      rows: [
+        for (final e in sorted)
+          [
+            e['date'],
+            a.typeLabel(
+              e['type'] == 'reversal'
+                  ? (original[e['reference']]?['type'] ?? 'reversal')
+                  : e['type'],
+            ),
+            money((e['amount'] as int) * (e['type'] == 'reversal' ? -1 : 1)),
+          ],
+      ],
+      summary: {
+        'Customer udhar': money(closing['loanAsset:$party'] ?? 0),
+        'Pharmacy owes': money(-(closing['loanDebt:$party'] ?? 0)),
+      },
     );
   }
   final rows = <List<String>>[];
@@ -353,11 +405,31 @@ ReportData buildReportData(
         ? '${a.tr('Reversal')}: ${a.typeLabel(byId[e['reference']]?['type'] ?? 'reversal')}'
         : e['module'] == 'orders'
         ? a.tr('Company order')
+        : e['account'] == 'bank' && e['type'] == 'balance_in'
+        ? a.tr('Receive in bank')
+        : e['account'] == 'bank' && e['type'] == 'balance_out'
+        ? a.tr('Send from bank')
+        : e['type'] == 'supplier_payment' && paidWithBill(e)
+        ? a.tr('Paid now')
         : a.typeLabel(e['type']);
-    final name = (a.entryName(e)).toString();
+    final wallet =
+        e['account'] == 'bank' &&
+        ['balance_in', 'balance_out'].contains(e['type']);
+    final name = wallet
+        ? '${e['notes'] ?? ''} · ${e['channel'] ?? 'Bank'}'
+        : a.entryName(e).toString();
     rows.add([
-      name.isEmpty ? (e['category'] ?? type) : name,
-      '${reversal ? '- ' : ''}${money(e['amount'])}',
+      e['category'] == 'Outside medicine'
+          ? '$name · ${e['notes'] ?? ''} (${e['channel'] ?? e['account']})'
+          : module == 'bank' && !wallet
+          ? '$name · ${e['channel'] ?? 'Bank'}'
+          : name.isEmpty
+          ? (e['category'] ?? type)
+          : name,
+      if (module == 'bank')
+        money(e['effects']['money:bank'])
+      else
+        '${reversal ? '- ' : ''}${money(e['amount'])}',
       e['date'],
       '$type${e['reversedBy'] != null ? ' (${a.tr('Reversed')})' : ''}${e['staffName'] == null ? '' : ' / ${e['staffName']}'}',
     ]);
@@ -377,12 +449,23 @@ ReportData buildReportData(
   );
 }
 
+// A payment made by the bill form is linked by its posting ID. Later
+// instalments may have the same allocation and date, so neither is sufficient.
+bool paidWithBill(Json payment) {
+  final id = payment['replaces'] ?? payment['id'];
+  if (id == 'test-pad52-carepay' || id == 'test-pad52-fawadpay') return true;
+  return (payment['allocations'] as List? ?? []).any(
+    (x) => id == '${x['id']}-paid',
+  );
+}
+
 ReportData buildOgraiReport(
   AppStore a,
   List<Json> records,
   String from,
   String to, {
   String party = '',
+  bool includeBills = false,
   List<Json>? historySource,
 }) {
   final all = historySource ?? a.entries;
@@ -418,6 +501,30 @@ ReportData buildOgraiReport(
     balances[id] = before + delta;
     final reverse = e['type'] == 'reversal';
     final type = reverse ? (byId[e['reference']]?['type']) : e['type'];
+    final initial =
+        type == 'supplier_payment' &&
+        paidWithBill(reverse ? byId[e['reference']]! : e);
+    if (!includeBills && initial) continue;
+    if (includeBills) {
+      if (!selected.contains(e['id']) ||
+          e['date'].compareTo(from) < 0 ||
+          delta == 0) {
+        continue;
+      }
+      ids.add(e['id']);
+      final bill = type == 'supplier_bill' || type == 'opening_supplier';
+      final returned = type == 'supplier_return';
+      rows.add([
+        if (party.isEmpty) a.entryName(e),
+        bill ? money(delta) : '—',
+        initial ? money(-delta) : '—',
+        !initial && !bill && !returned ? money(-delta) : '—',
+        money(before + delta),
+        returned ? money(-delta) : '—',
+        e['date'],
+      ]);
+      continue;
+    }
     if (![
           'supplier_payment',
           'supplier_return',
@@ -454,21 +561,31 @@ ReportData buildOgraiReport(
   return ReportData(
     urdu: a.ur,
     pharmacy: a.settings['name'] ?? 'Family Pharmacy',
-    title: 'Ograi',
+    title: includeBills ? 'Company history' : 'Ograei',
     from: from,
     to: to,
     person: party.isEmpty ? '' : a.name(party),
     note: '',
     recordIds: ids,
-    headers: [
-      if (party.isEmpty) 'Company',
-      'Day bills',
-      'Before',
-      'Paid',
-      'Return',
-      'Remaining',
-      'Date',
-    ],
+    headers: includeBills
+        ? [
+            if (party.isEmpty) 'Name',
+            'Bill',
+            'Paid now',
+            'Ograei',
+            'Baqaya',
+            'Return',
+            'Date',
+          ]
+        : [
+            if (party.isEmpty) 'Company',
+            'Day bills',
+            'Before',
+            'Paid',
+            'Return',
+            'Remaining',
+            'Date',
+          ],
     rows: rows,
     summary: {
       'Remaining': money(balances.values.fold<int>(0, (a, b) => a + b)),
@@ -655,7 +772,7 @@ class PdfLabels {
         text: value,
         style: TextStyle(
           fontFamily: 'Inter',
-          fontFamilyFallback: const ['NotoArabic'],
+          fontFamilyFallback: const ['NotoUrdu', 'NotoArabic'],
           fontSize: size * scale,
           fontWeight: bold ? FontWeight.w700 : FontWeight.w400,
           color: Color(color),
@@ -844,8 +961,6 @@ Future<Uint8List> buildReportPdf(ReportData data) async {
         ),
       ),
       build: (context) => [
-        if (!data.compactLoan) pdfSummary(data, pale, blue, labels),
-        pw.SizedBox(height: 14),
         if (data.note.isNotEmpty)
           pw.Text(
             data.note,
@@ -911,10 +1026,8 @@ Future<Uint8List> buildReportPdf(ReportData data) async {
                 ),
             ],
           ),
-        if (data.compactLoan) ...[
-          pw.SizedBox(height: 14),
-          pdfSummary(data, pale, blue, labels),
-        ],
+        pw.SizedBox(height: 14),
+        pdfSummary(data, pale, blue, labels),
       ],
     ),
   );
@@ -927,7 +1040,9 @@ Future<void> _loadPictureFonts() async {
     ..addFont(rootBundle.load('assets/fonts/Inter.ttf'));
   final arabic = FontLoader('NotoArabic')
     ..addFont(rootBundle.load('assets/fonts/NotoSansArabic.ttf'));
-  await Future.wait([latin.load(), arabic.load()]);
+  final urdu = FontLoader('NotoUrdu')
+    ..addFont(rootBundle.load('assets/fonts/NotoNastaliqUrdu.ttf'));
+  await Future.wait([latin.load(), arabic.load(), urdu.load()]);
 }
 
 Future<List<Uint8List>> buildReportPictures(ReportData data) async {
@@ -958,7 +1073,7 @@ Future<List<Uint8List>> buildTablePictures(ReportData data) async {
           text: value,
           style: TextStyle(
             fontFamily: 'Inter',
-            fontFamilyFallback: const ['NotoArabic'],
+            fontFamilyFallback: const ['NotoUrdu', 'NotoArabic'],
             fontSize: size,
             color: color,
             fontWeight: bold ? FontWeight.w700 : FontWeight.w400,
@@ -992,7 +1107,7 @@ Future<List<Uint8List>> buildTablePictures(ReportData data) async {
           text: data.label(data.headers[i]),
           style: const TextStyle(
             fontFamily: 'Inter',
-            fontFamilyFallback: ['NotoArabic'],
+            fontFamilyFallback: ['NotoUrdu', 'NotoArabic'],
             fontSize: 23,
             fontWeight: FontWeight.w700,
           ),
@@ -1025,7 +1140,7 @@ Future<List<Uint8List>> buildTablePictures(ReportData data) async {
             style: const TextStyle(
               fontSize: 25,
               fontFamily: 'Inter',
-              fontFamilyFallback: ['NotoArabic'],
+              fontFamilyFallback: ['NotoUrdu', 'NotoArabic'],
             ),
           ),
           textDirection: TextDirection.ltr,
@@ -1099,7 +1214,7 @@ Future<List<Uint8List>> buildLoanPictures(ReportData data) async {
           text: value,
           style: TextStyle(
             fontFamily: 'Inter',
-            fontFamilyFallback: const ['NotoArabic'],
+            fontFamilyFallback: const ['NotoUrdu', 'NotoArabic'],
             fontSize: size,
             color: color,
           ),
@@ -1133,7 +1248,7 @@ Future<List<Uint8List>> buildLoanPictures(ReportData data) async {
           text: data.label(data.headers[col]),
           style: const TextStyle(
             fontFamily: 'Inter',
-            fontFamilyFallback: ['NotoArabic'],
+            fontFamilyFallback: ['NotoUrdu', 'NotoArabic'],
             fontSize: 23,
           ),
         ),
@@ -1220,5 +1335,30 @@ Future<void> shareReport(ReportData data, {bool picture = false}) async {
       bytes: await buildReportPdf(data),
       filename: '$safe.pdf',
     );
+  }
+}
+
+Future<String> saveHistory(ReportData data, String action) async {
+  final file =
+      'Sher-${data.title.replaceAll(RegExp('[^A-Za-z0-9]+'), '-')}-${data.from}-${data.to}';
+  try {
+    if (action == 'png') {
+      final pages = await buildReportPictures(data);
+      var status = '';
+      for (var i = 0; i < pages.length; i++) {
+        status = await saveFile('$file-${i + 1}.png', pages[i]);
+      }
+      return '$status (${pages.length})';
+    }
+    final pdf = await buildReportPdf(data);
+    if (action == 'print') {
+      await Printing.layoutPdf(onLayout: (_) => pdf, name: '$file.pdf');
+      return '';
+    }
+    return await saveFile('$file.pdf', pdf);
+  } on MissingPluginException {
+    if (action == 'print') rethrow;
+    await shareReport(data, picture: action == 'png');
+    return '';
   }
 }

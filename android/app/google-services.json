@@ -1,13 +1,13 @@
 {
   "project_info": {
-    "project_number": "706368892405",
-    "project_id": "pharmacy-hisab-20261015-v2",
-    "storage_bucket": "pharmacy-hisab-20261015-v2.firebasestorage.app"
+    "project_number": "474213075614",
+    "project_id": "sherparmacy",
+    "storage_bucket": "sherparmacy.firebasestorage.app"
   },
   "client": [
     {
       "client_info": {
-        "mobilesdk_app_id": "1:706368892405:android:5550a44ea6e84210d244bc",
+        "mobilesdk_app_id": "1:474213075614:android:d449bcb6997ddf583f498f",
         "android_client_info": {
           "package_name": "pk.pharmacyhisab.pharmacy_hisab"
         }
@@ -15,7 +15,7 @@
       "oauth_client": [],
       "api_key": [
         {
-          "current_key": "AIzaSyBeD7hupOj_TPUSpYfOAOOlUiYBzHYYJdY"
+          "current_key": "AIzaSyADcJ79hXZ2_WBWIkMYg1DP2wSSi5vcxAM"
         }
       ],
       "services": {

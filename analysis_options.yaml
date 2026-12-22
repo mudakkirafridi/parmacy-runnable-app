@@ -31,3 +31,5 @@ analyzer:
   exclude:
     - functions/node_modules/**
     - build/**
+    - android/**
+    - web/**

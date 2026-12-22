@@ -27,6 +27,7 @@ part '../features/reports/simple_reports.dart';
 part '../features/orders/orders_screen.dart';
 part '../features/profiles/staff_form.dart';
 part '../features/entries/notebook_entry.dart';
+part '../features/entries/funds.dart';
 part '../features/committee/committee_screen.dart';
 
 const expenseCategories = [
@@ -48,10 +49,10 @@ const expenseCategories = [
 ];
 
 const navy = Color(0xff071943),
-    blue = Color(0xff005bea),
+    blue = Color(0xff284a84),
     green = Color(0xff00b78b),
     orange = Color(0xffff741b),
-    pale = Color(0xffedf4fd);
+    pale = Color(0xffedf3ff);
 const modules = {
   'committee': 'Installment',
   'orders': 'Orders',
@@ -170,10 +171,23 @@ class Tile extends StatelessWidget {
   );
 }
 
+Widget pharmacyLogo(double size) => ClipRRect(
+  borderRadius: BorderRadius.circular(size * .22),
+  child: Container(
+    width: size,
+    height: size,
+    padding: EdgeInsets.all(size * .08),
+    color: Colors.white,
+    child: Image.asset('assets/sher.png', fit: BoxFit.contain),
+  ),
+);
+
 class Frame extends ConsumerWidget {
   final String title;
   final Widget body;
+  final double maxWidth;
   final int? tab;
+  final String? tabDate;
   final Widget? bottom;
   final VoidCallback? onBack;
   final List<Widget> actions;
@@ -181,7 +195,9 @@ class Frame extends ConsumerWidget {
     super.key,
     required this.title,
     required this.body,
+    this.maxWidth = 480,
     this.tab,
+    this.tabDate,
     this.bottom,
     this.onBack,
     this.actions = const [],
@@ -192,11 +208,11 @@ class Frame extends ConsumerWidget {
     final headingStyle =
         (Theme.of(c).appBarTheme.titleTextStyle ?? const TextStyle()).copyWith(
           fontSize: 24,
-          fontFamilyFallback: const ['NotoArabic', 'Inter'],
+          fontFamilyFallback: const ['NotoUrdu', 'NotoArabic', 'Inter'],
         );
     final available = max(
       90.0,
-      min(480.0, MediaQuery.sizeOf(c).width) -
+      min(maxWidth, MediaQuery.sizeOf(c).width) -
           (tab == null ? 56 : 0) -
           actions.length * 48 -
           90 -
@@ -223,40 +239,75 @@ class Frame extends ConsumerWidget {
         color: a.dark ? const Color(0xff091020) : const Color(0xffeef2f8),
         child: Center(
           child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 480),
+            constraints: BoxConstraints(maxWidth: maxWidth),
             child: Scaffold(
-              appBar: AppBar(
-                automaticallyImplyLeading: false,
-                leading: tab == null
-                    ? IconButton(
-                        onPressed:
-                            onBack ?? () => c.canPop() ? c.pop() : c.go('/'),
-                        icon: const Icon(Icons.arrow_back),
-                      )
-                    : null,
-                toolbarHeight: headingHeight,
-                title: Text(
-                  a.tr(title),
-                  style: headingStyle,
-                  softWrap: true,
-                  overflow: TextOverflow.visible,
-                ),
-                actions: [
-                  ...actions,
-                  SizedBox(
-                    width: 90,
-                    child: TextButton(
-                      onPressed: a.toggleLanguage,
-                      child: Text(
-                        a.ur ? 'English' : 'اردو',
-                        style: const TextStyle(fontSize: 12),
+              appBar: title.isEmpty
+                  ? null
+                  : AppBar(
+                      automaticallyImplyLeading: false,
+                      leading: tab == null
+                          ? IconButton(
+                              onPressed:
+                                  onBack ??
+                                  () => c.canPop() ? c.pop() : c.go('/'),
+                              icon: const Icon(Icons.arrow_back),
+                            )
+                          : null,
+                      toolbarHeight: headingHeight,
+                      title: Text(
+                        a.tr(title),
+                        style: headingStyle,
+                        softWrap: true,
+                        overflow: TextOverflow.visible,
                       ),
+                      actions: [
+                        ...actions,
+                        SizedBox(
+                          width: 90,
+                          child: TextButton(
+                            onPressed: a.toggleLanguage,
+                            child: Text(
+                              a.ur ? 'English' : 'اردو',
+                              style: const TextStyle(fontSize: 12),
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
-                  ),
-                ],
-              ),
               body: Column(
                 children: [
+                  if (a.live && a.pendingCount > 0 && a.uploadIssues.isEmpty)
+                    Material(
+                      color: a.dark
+                          ? const Color(0xff19243b)
+                          : const Color(0xffedf3ff),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 6,
+                        ),
+                        child: Row(
+                          children: [
+                            const Icon(Icons.cloud_upload_outlined, size: 18),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                a.ur
+                                    ? 'فون پر محفوظ · اپ لوڈ باقی ${a.pendingCount}'
+                                    : 'Saved locally · ${a.pendingCount} pending upload',
+                                style: const TextStyle(fontSize: 13),
+                              ),
+                            ),
+                            IconButton(
+                              tooltip: a.tr('Retry'),
+                              onPressed: a.syncUploads,
+                              visualDensity: VisualDensity.compact,
+                              icon: const Icon(Icons.sync, size: 18),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
                   if (a.live && (a.cached || a.error != null))
                     MaterialBanner(
                       content: Text(
@@ -284,28 +335,49 @@ class Frame extends ConsumerWidget {
                     ),
                   if (a.busy || a.syncing)
                     const LinearProgressIndicator(minHeight: 2),
-                  Expanded(child: body),
+                  Expanded(
+                    child: title.isEmpty
+                        ? SafeArea(bottom: false, child: body)
+                        : body,
+                  ),
                 ],
               ),
               bottomNavigationBar:
                   bottom ??
                   (tab != null
                       ? BottomNavigationBar(
-                          currentIndex: tab == 2
-                              ? 1
-                              : tab == 3
-                              ? 2
-                              : 0,
+                          currentIndex: tab!,
                           type: BottomNavigationBarType.fixed,
                           selectedItemColor: blue,
                           unselectedItemColor: const Color(0xff60718f),
                           selectedFontSize: 11,
                           unselectedFontSize: 11,
-                          onTap: (i) => c.go(['/', '/reports', '/more'][i]),
+                          onTap: (i) {
+                            if (i == tab) return;
+                            if (i == 4) {
+                              c.push('/more');
+                              return;
+                            }
+                            final dest = tabDate == null
+                                ? '/'
+                                : '/day/$tabDate';
+                            if (i == 0) {
+                              c.go(dest);
+                              return;
+                            }
+                            final path = '$dest?section=$i';
+                            if (tab == 0) {
+                              c.push(path);
+                            } else {
+                              c.pushReplacement(path);
+                            }
+                          },
                           items: [
                             for (final pair in [
                               (Icons.home_rounded, 'Home'),
-                              (Icons.bar_chart_rounded, 'Reports'),
+                              (Icons.receipt_long_outlined, 'Expenses'),
+                              (Icons.handshake_outlined, 'Loans'),
+                              (Icons.groups_outlined, 'Staff'),
                               (Icons.more_horiz, 'More'),
                             ])
                               BottomNavigationBarItem(
@@ -340,14 +412,18 @@ class _RegisterState extends ConsumerState<RegisterScreen> {
     if (module == 'profiles' || module == 'customers') {
       return const ProfilesScreen();
     }
-    final people = a
-        .people(module)
-        .where(
-          (p) => '${p['name']} ${p['phone']} ${p['notes']}'
-              .toLowerCase()
-              .contains(query.toLowerCase()),
-        )
-        .toList();
+    if (module == 'zakat_companies')
+      return const ReportsScreen(initialModule: 'zakat');
+    final people = module == 'zakat'
+        ? <Json>[]
+        : a
+              .people(module)
+              .where(
+                (p) => '${p['name']} ${p['phone']} ${p['notes']}'
+                    .toLowerCase()
+                    .contains(query.toLowerCase()),
+              )
+              .toList();
     final all =
         a.entries
             .where(
@@ -601,8 +677,6 @@ class _RegisterState extends ConsumerState<RegisterScreen> {
             'salary',
             'rent',
             'loans',
-            'zakat',
-            'zakat_companies',
           ].contains(module))
             TextButton.icon(
               onPressed: () => profileDialog(c, a, module),
@@ -954,13 +1028,15 @@ Future<void> entryDetails(BuildContext c, AppStore a, Json e) async {
                   child: big(a.entryName(source), size: 20),
                 ),
               pair(a.tr('Date'), dateLabel(e['date'])),
+              if (source['channel'] != null)
+                pair(a.tr('Bank & wallet'), source['channel']),
               if ((source['reference'] ?? '').toString().isNotEmpty &&
                   source['type'] != 'reversal')
                 pair(
                   source['type'] == 'supplier_bill'
                       ? 'Bill no.'
                       : a.tr('Reference'),
-                  '${source['reference']}',
+                  billLabel(source),
                 ),
               if ((e['notes'] ?? '').toString().isNotEmpty)
                 Text('${e['notes']}'),
@@ -1043,7 +1119,7 @@ Future<void> entryDetails(BuildContext c, AppStore a, Json e) async {
 }
 
 Future<void> editEntryDialog(BuildContext c, AppStore a, Json original) async {
-  final amount = TextEditingController(text: '${original['amount'] / 100}');
+  final amount = TextEditingController(text: amountText(original['amount']));
   final reference = TextEditingController(
     text: '${original['reference'] ?? ''}',
   );
@@ -1099,7 +1175,12 @@ Future<void> editEntryDialog(BuildContext c, AppStore a, Json original) async {
                     }
                   },
                 ),
-                if (party.isNotEmpty && original['module'] != 'owner')
+                if (party.isNotEmpty &&
+                    ![
+                      'owner',
+                      'zakat',
+                      'zakat_companies',
+                    ].contains(original['module']))
                   DropdownButtonFormField<String>(
                     initialValue: party,
                     isExpanded: true,
@@ -1136,7 +1217,8 @@ Future<void> editEntryDialog(BuildContext c, AppStore a, Json original) async {
                     ],
                     onChanged: (v) => account = v!,
                   ),
-                if (original['type'] == 'expense') ...[
+                if (original['type'] == 'expense' &&
+                    original['category'] != 'Outside medicine') ...[
                   const SizedBox(height: 14),
                   DropdownButtonFormField<String>(
                     isExpanded: true,
@@ -2093,81 +2175,6 @@ class DraftsScreen extends ConsumerWidget {
   }
 }
 
-class CloseScreen extends ConsumerStatefulWidget {
-  const CloseScreen({super.key});
-  @override
-  ConsumerState<CloseScreen> createState() => _CloseState();
-}
-
-class _CloseState extends ConsumerState<CloseScreen> {
-  final counted = TextEditingController(), reason = TextEditingController();
-  @override
-  void dispose() {
-    counted.dispose();
-    reason.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext c) {
-    final a = ref.watch(appProvider);
-    return Frame(
-      title: 'Daily close',
-      body: ListView(
-        padding: const EdgeInsets.all(20),
-        children: [
-          Text(dateLabel(today())),
-          pair(
-            a.tr('Expected cash'),
-            money(a.balance('money:cash')),
-            bold: true,
-          ),
-          const SizedBox(height: 20),
-          TextField(
-            autocorrect: false,
-            enableSuggestions: false,
-            enableIMEPersonalizedLearning: false,
-            smartDashesType: SmartDashesType.disabled,
-            smartQuotesType: SmartQuotesType.disabled,
-            controller: counted,
-            keyboardType: TextInputType.number,
-            decoration: InputDecoration(labelText: a.tr('Counted cash')),
-          ),
-          const SizedBox(height: 20),
-          TextField(
-            autocorrect: false,
-            enableSuggestions: false,
-            enableIMEPersonalizedLearning: false,
-            smartDashesType: SmartDashesType.disabled,
-            smartQuotesType: SmartQuotesType.disabled,
-            controller: reason,
-            decoration: InputDecoration(
-              labelText: a.tr('Difference explanation'),
-            ),
-          ),
-          const SizedBox(height: 25),
-          FilledButton(
-            onPressed: () => perform(
-              c,
-              () => a.closeDay(today(), paisa(counted.text), reason.text),
-            ),
-            child: Text(a.tr('Close day')),
-          ),
-          for (final day
-              in ((a.state['closed'] as Json).entries.toList()
-                ..sort((a, b) => b.key.compareTo(a.key))))
-            ListTile(
-              title: Text(day.key),
-              subtitle: Text(
-                '${a.tr('Counted cash')}: ${money(day.value['counted'])}\n${day.value['reason']}',
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-}
-
 class MoreScreen extends ConsumerWidget {
   const MoreScreen({super.key});
   @override
@@ -2175,7 +2182,7 @@ class MoreScreen extends ConsumerWidget {
     final a = ref.watch(appProvider);
     return Frame(
       title: 'More',
-      tab: 3,
+      tab: 4,
       body: ListView(
         padding: const EdgeInsets.fromLTRB(18, 8, 18, 28),
         children: [
@@ -2204,11 +2211,7 @@ class MoreScreen extends ConsumerWidget {
                     color: Colors.white.withValues(alpha: .17),
                     borderRadius: BorderRadius.circular(17),
                   ),
-                  child: const Icon(
-                    Icons.local_pharmacy_rounded,
-                    color: Colors.white,
-                    size: 32,
-                  ),
+                  child: pharmacyLogo(46),
                 ),
                 const SizedBox(width: 16),
                 Expanded(
@@ -2275,6 +2278,15 @@ class MoreScreen extends ConsumerWidget {
                 ),
                 onTap: () => a.toggleLanguage(),
               ),
+              _MoreRow(
+                leading: const Icon(Icons.history),
+                title: Text(a.tr('Show previous days on Home')),
+                trailing: Switch(
+                  value: a.showPreviousDays,
+                  onChanged: a.setPreviousDays,
+                ),
+                onTap: () => a.setPreviousDays(!a.showPreviousDays),
+              ),
             ],
           ),
           if (a.owner)
@@ -2322,32 +2334,26 @@ class MoreScreen extends ConsumerWidget {
                   ),
                 if (a.owner)
                   _MoreRow(
-                    leading: const Icon(Icons.account_balance),
-                    title: Text(a.tr('Payment account')),
-                    subtitle: Text((a.state['accounts'] as List).join(', ')),
-                    onTap: () async {
-                      final s = await inputDialog(c, a.tr('Payment account'));
-                      if (s != null &&
-                          RegExp(r'^[a-zA-Z0-9_-]+$').hasMatch(s) &&
-                          c.mounted) {
-                        await perform(
-                          c,
-                          () => a.saveSettings({
-                            ...a.settings,
-                            'accounts': <String>{
-                              ...List<String>.from(a.state['accounts']),
-                              s,
-                            }.toList(),
-                          }),
-                        );
-                      }
-                    },
+                    leading: const Icon(Icons.savings_outlined),
+                    title: Text(a.tr('Pharmacy funds')),
+                    subtitle: Text(a.tr('Starting money and owner deposits')),
+                    onTap: () => c.push('/funds'),
                   ),
+                _MoreRow(
+                  leading: const Icon(Icons.account_balance),
+                  title: Text(a.tr('Payment accounts')),
+                  onTap: () => c.push('/accounts'),
+                ),
               ],
             ),
           _MoreGroup(
             title: a.ur ? 'ریکارڈ' : 'Records',
             children: [
+              _MoreRow(
+                leading: const Icon(Icons.groups_outlined),
+                title: Text(a.tr('All profiles')),
+                onTap: () => c.push('/profiles'),
+              ),
               _MoreRow(
                 leading: const Icon(Icons.recycling),
                 title: Text(a.tr('Recycle bin')),
@@ -2359,16 +2365,10 @@ class MoreScreen extends ConsumerWidget {
                 trailing: Text('${a.drafts.length}'),
                 onTap: () => c.push('/drafts'),
               ),
-              if (a.canPost('cashbook'))
-                _MoreRow(
-                  leading: const Icon(Icons.lock_clock),
-                  title: Text(a.tr('Daily close')),
-                  onTap: () => c.push('/close'),
-                ),
               _MoreRow(
                 leading: const Icon(Icons.history),
                 title: Text(a.tr('Audit history')),
-                onTap: () => c.go('/reports'),
+                onTap: () => c.push('/reports?module=all'),
               ),
               if (a.live && a.owner)
                 _MoreRow(
@@ -2399,12 +2399,13 @@ class MoreScreen extends ConsumerWidget {
                     await lock.bind(
                       a.live ? FirebaseAuth.instance.currentUser!.uid : 'demo',
                     );
-                  } else if (c.mounted) {
+                  }
+                  if (c.mounted) {
                     c.push('/security');
                   }
                 },
               ),
-              if (ref.watch(appLockProvider).enabled)
+              if (ref.watch(appLockProvider).hasPin)
                 _MoreRow(
                   leading: const Icon(Icons.lock_outline),
                   title: Text(a.tr('Lock app')),
@@ -2607,7 +2608,9 @@ class LoginScreen extends ConsumerStatefulWidget {
 }
 
 class _LoginState extends ConsumerState<LoginScreen> {
-  final email = TextEditingController(text: 'mudakkirafridi@gmail.com'),
+  final email = TextEditingController(
+        text: const String.fromEnvironment('PHARMACY_LOGIN_EMAIL'),
+      ),
       password = TextEditingController(),
       newPin = TextEditingController(),
       confirmPin = TextEditingController();
@@ -2667,11 +2670,7 @@ class _LoginState extends ConsumerState<LoginScreen> {
         await lock.resetAfterPasswordLogin(uid, replacePin: pinMode);
         if (mounted) verifiedUid = uid;
       }
-      if (mounted && lock.needsSetup) {
-        if (!pinMode) {
-          setState(() => pinMode = true);
-          return;
-        }
+      if (mounted && pinMode && lock.needsSetup) {
         await lock.setup(
           newPin.text,
           confirmPin.text,
@@ -2703,11 +2702,25 @@ class _LoginState extends ConsumerState<LoginScreen> {
         TextInput.finishAutofillContext(shouldSave: false);
         setState(() {
           inputSession++;
-          error = e.toString().replaceFirst('Bad state: ', '');
+          error = e is FirebaseAuthException
+              ? a.tr(switch (e.code) {
+                  'network-request-failed' => 'Check your internet connection.',
+                  'too-many-requests' =>
+                    'Too many attempts. Please try again later.',
+                  _ => 'Incorrect email or password',
+                })
+              : e is StateError
+              ? e.message
+              : a.tr('Unable to sign in. Please try again.');
         });
       }
     } finally {
-      if (!(verifiedUid != null && lock.needsSetup)) lock.finishPasswordLogin();
+      if (!(pinMode &&
+          verifiedUid != null &&
+          lock.needsSetup &&
+          mounted &&
+          error != null))
+        lock.finishPasswordLogin();
       if (mounted) setState(() => loading = false);
     }
   }
@@ -2719,180 +2732,227 @@ class _LoginState extends ConsumerState<LoginScreen> {
         configured = widget.authenticate != null || Firebase.apps.isNotEmpty;
     return AppBackScope(
       child: Scaffold(
+        backgroundColor: a.dark
+            ? const Color(0xff101e22)
+            : const Color(0xffeaf3ed),
         body: SafeArea(
           child: Center(
-            child: ConstrainedBox(
+            child: Container(
               constraints: const BoxConstraints(maxWidth: 440),
-              child: ListView(
-                shrinkWrap: true,
-                padding: const EdgeInsets.all(25),
-                children: [
-                  const Icon(Icons.local_pharmacy, color: blue, size: 65),
-                  const SizedBox(height: 18),
-                  Text(
-                    a.tr('Pharmacy Hisab'),
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(
-                      fontSize: 29,
-                      fontWeight: FontWeight.w800,
-                    ),
+              margin: const EdgeInsets.symmetric(horizontal: 14, vertical: 18),
+              decoration: BoxDecoration(
+                color: Theme.of(c).colorScheme.surface,
+                borderRadius: BorderRadius.circular(26),
+                boxShadow: const [
+                  BoxShadow(
+                    color: Color(0x180f4735),
+                    blurRadius: 36,
+                    offset: Offset(0, 12),
                   ),
-                  const SizedBox(height: 10),
-                  const SizedBox(height: 18),
-                  KeyedSubtree(
-                    key: ValueKey('login-inputs-$inputSession'),
-                    child: Column(
-                      children: [
-                        credentialInput(
-                          key: const Key('login-email'),
-                          controller: email,
-                          readOnly: loading || verifiedUid != null,
-                          // Raw text variation avoids vendor email-domain prediction restoring
-                          // a deleted suffix. Keep the same mode when revealing a password.
-                          keyboardType: TextInputType.visiblePassword,
-                          textInputAction: TextInputAction.next,
-                          textDirection: TextDirection.ltr,
-                          autofillHints: null,
-                          autocorrect: false,
-                          enableSuggestions: false,
-                          enableIMEPersonalizedLearning: false,
-                          textCapitalization: TextCapitalization.none,
-                          smartDashesType: SmartDashesType.disabled,
-                          smartQuotesType: SmartQuotesType.disabled,
-                          decoration: InputDecoration(labelText: a.tr('Email')),
-                        ),
-                        const SizedBox(height: 18),
-                        credentialInput(
-                          key: const Key('login-password'),
-                          controller: password,
-                          readOnly: loading || verifiedUid != null,
-                          keyboardType: TextInputType.visiblePassword,
-                          textInputAction: TextInputAction.done,
-                          textDirection: TextDirection.ltr,
-                          obscureText: !showPassword,
-                          autofillHints: null,
-                          autocorrect: false,
-                          enableSuggestions: false,
-                          enableIMEPersonalizedLearning: false,
-                          smartDashesType: SmartDashesType.disabled,
-                          smartQuotesType: SmartQuotesType.disabled,
-                          onSubmitted: (_) {
-                            if (configured && !loading) signIn();
-                          },
-                          decoration: InputDecoration(
-                            labelText: a.tr('Password'),
-                            suffixIcon: IconButton(
-                              tooltip: showPassword
-                                  ? 'Hide password'
-                                  : 'Show password',
-                              onPressed: loading
-                                  ? null
-                                  : () => setState(
-                                      () => showPassword = !showPassword,
-                                    ),
-                              icon: Icon(
-                                showPassword
-                                    ? Icons.visibility_off
-                                    : Icons.visibility,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
+                ],
+              ),
+              clipBehavior: Clip.antiAlias,
+              child: Material(
+                color: Colors.transparent,
+                child: ListView(
+                  shrinkWrap: true,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 24,
+                    vertical: 22,
                   ),
-                  const SizedBox(height: 14),
-                  if (verifiedUid == null)
-                    SwitchListTile(
-                      contentPadding: EdgeInsets.zero,
-                      title: const LocalizedText('Set / reset PIN'),
-                      value: pinMode,
-                      onChanged: loading
-                          ? null
-                          : (v) => setState(() => pinMode = v),
-                    ),
-                  if (pinMode) ...[
-                    Container(
-                      padding: const EdgeInsets.all(16),
-                      decoration: BoxDecoration(
-                        color: a.dark ? Theme.of(c).colorScheme.surface : pale,
-                        borderRadius: BorderRadius.circular(14),
+                  children: [
+                    Center(child: pharmacyLogo(92)),
+                    const SizedBox(height: 12),
+                    Text(
+                      'Sher Pharmacy',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        fontWeight: FontWeight.w800,
+                        fontSize: 28,
+                        color: a.dark ? Colors.white : const Color(0xff164c3d),
+                        letterSpacing: -.7,
                       ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const LocalizedText(
-                            'Create 4-digit PIN',
-                            style: TextStyle(
-                              fontWeight: FontWeight.w700,
-                              fontSize: 18,
-                            ),
-                          ),
-                          const SizedBox(height: 14),
-                          for (final field in [
-                            (newPin, 'New PIN', 'login-new-pin'),
-                            (confirmPin, 'Confirm PIN', 'login-confirm-pin'),
-                          ]) ...[
-                            TextField(
-                              key: Key(field.$3),
-                              controller: field.$1,
-                              enabled: !loading,
-                              obscureText: true,
-                              keyboardType: TextInputType.number,
-                              maxLength: 4,
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      a.tr(
+                        verifiedUid == null
+                            ? 'Sign in to your daily register'
+                            : 'Create 4-digit PIN',
+                      ),
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                        color: a.dark
+                            ? Colors.white70
+                            : const Color(0xff597169),
+                        fontSize: 15,
+                      ),
+                    ),
+                    const SizedBox(height: 28),
+                    if (verifiedUid == null)
+                      KeyedSubtree(
+                        key: ValueKey('login-inputs-$inputSession'),
+                        child: Column(
+                          children: [
+                            credentialInput(
+                              key: const Key('login-email'),
+                              controller: email,
+                              readOnly: loading || verifiedUid != null,
+                              // Raw text variation avoids vendor email-domain prediction restoring
+                              // a deleted suffix. Keep the same mode when revealing a password.
+                              keyboardType: TextInputType.visiblePassword,
+                              textInputAction: TextInputAction.next,
+                              textDirection: TextDirection.ltr,
+                              autofillHints: null,
                               autocorrect: false,
                               enableSuggestions: false,
                               enableIMEPersonalizedLearning: false,
-                              inputFormatters: [
-                                FilteringTextInputFormatter.digitsOnly,
-                                LengthLimitingTextInputFormatter(4),
-                              ],
+                              textCapitalization: TextCapitalization.none,
+                              smartDashesType: SmartDashesType.disabled,
+                              smartQuotesType: SmartQuotesType.disabled,
                               decoration: InputDecoration(
-                                labelText: a.tr(field.$2),
-                                counterText: '',
+                                prefixIcon: const Icon(Icons.mail_outline),
+                                labelText: a.tr('Email'),
                               ),
                             ),
-                            const SizedBox(height: 12),
-                          ],
-                          if (verifiedUid != null && lock.biometricAvailable)
-                            SwitchListTile(
-                              contentPadding: EdgeInsets.zero,
-                              title: const LocalizedText('Fingerprint'),
-                              value: useFingerprint,
-                              onChanged: loading
-                                  ? null
-                                  : (v) => setState(() => useFingerprint = v),
+                            const SizedBox(height: 18),
+                            credentialInput(
+                              key: const Key('login-password'),
+                              controller: password,
+                              readOnly: loading || verifiedUid != null,
+                              keyboardType: TextInputType.visiblePassword,
+                              textInputAction: TextInputAction.done,
+                              textDirection: TextDirection.ltr,
+                              obscureText: !showPassword,
+                              autofillHints: null,
+                              autocorrect: false,
+                              enableSuggestions: false,
+                              enableIMEPersonalizedLearning: false,
+                              smartDashesType: SmartDashesType.disabled,
+                              smartQuotesType: SmartQuotesType.disabled,
+                              onSubmitted: (_) {
+                                if (configured && !loading) signIn();
+                              },
+                              decoration: InputDecoration(
+                                prefixIcon: const Icon(Icons.lock_outline),
+                                labelText: a.tr('Password'),
+                                suffixIcon: IconButton(
+                                  tooltip: showPassword
+                                      ? 'Hide password'
+                                      : 'Show password',
+                                  onPressed: loading
+                                      ? null
+                                      : () => setState(
+                                          () => showPassword = !showPassword,
+                                        ),
+                                  icon: Icon(
+                                    showPassword
+                                        ? Icons.visibility_off
+                                        : Icons.visibility,
+                                  ),
+                                ),
+                              ),
                             ),
-                        ],
+                          ],
+                        ),
+                      ),
+                    const SizedBox(height: 14),
+                    if (verifiedUid == null)
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: const LocalizedText('Set / reset PIN'),
+                        value: pinMode,
+                        onChanged: loading
+                            ? null
+                            : (v) => setState(() => pinMode = v),
+                      ),
+                    if (pinMode) ...[
+                      Ink(
+                        padding: const EdgeInsets.all(16),
+                        decoration: BoxDecoration(
+                          color: a.dark
+                              ? Theme.of(c).colorScheme.surface
+                              : pale,
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const LocalizedText(
+                              'Create 4-digit PIN',
+                              style: TextStyle(
+                                fontWeight: FontWeight.w700,
+                                fontSize: 18,
+                              ),
+                            ),
+                            const SizedBox(height: 14),
+                            for (final field in [
+                              (newPin, 'New PIN', 'login-new-pin'),
+                              (confirmPin, 'Confirm PIN', 'login-confirm-pin'),
+                            ]) ...[
+                              TextField(
+                                key: Key(field.$3),
+                                controller: field.$1,
+                                enabled: !loading,
+                                obscureText: true,
+                                keyboardType: TextInputType.number,
+                                textInputAction: field.$1 == newPin
+                                    ? TextInputAction.next
+                                    : TextInputAction.done,
+                                maxLength: 4,
+                                autocorrect: false,
+                                enableSuggestions: false,
+                                enableIMEPersonalizedLearning: false,
+                                inputFormatters: [
+                                  FilteringTextInputFormatter.digitsOnly,
+                                  LengthLimitingTextInputFormatter(4),
+                                ],
+                                decoration: InputDecoration(
+                                  labelText: a.tr(field.$2),
+                                  counterText: '',
+                                ),
+                              ),
+                              const SizedBox(height: 12),
+                            ],
+                            if (verifiedUid != null && lock.biometricAvailable)
+                              SwitchListTile(
+                                contentPadding: EdgeInsets.zero,
+                                title: const LocalizedText('Fingerprint'),
+                                value: useFingerprint,
+                                onChanged: loading
+                                    ? null
+                                    : (v) => setState(() => useFingerprint = v),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ],
+                    if (error != null)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 14),
+                        child: Text(
+                          error!,
+                          style: TextStyle(
+                            color: Theme.of(c).colorScheme.error,
+                          ),
+                        ),
+                      ),
+                    const SizedBox(height: 25),
+                    FilledButton(
+                      onPressed: configured && !loading ? signIn : null,
+                      child: LocalizedText(
+                        loading
+                            ? 'Please wait...'
+                            : verifiedUid != null && lock.needsSetup
+                            ? 'Save PIN'
+                            : a.tr('Sign in'),
                       ),
                     ),
+                    const SizedBox(height: 18),
+                    if (!configured)
+                      const Text('Sign-in is unavailable. Reopen the app.'),
                   ],
-                  if (error != null)
-                    Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 14),
-                      child: Text(
-                        error!,
-                        style: TextStyle(color: Theme.of(c).colorScheme.error),
-                      ),
-                    ),
-                  const SizedBox(height: 25),
-                  FilledButton(
-                    onPressed: configured && !loading ? signIn : null,
-                    child: LocalizedText(
-                      loading
-                          ? 'Please wait...'
-                          : verifiedUid != null && lock.needsSetup
-                          ? 'Save PIN'
-                          : a.tr('Sign in'),
-                    ),
-                  ),
-                  const SizedBox(height: 18),
-                  if (!configured)
-                    TextButton(
-                      onPressed: () => c.go('/'),
-                      child: Text(a.tr('Demo mode')),
-                    ),
-                ],
+                ),
               ),
             ),
           ),

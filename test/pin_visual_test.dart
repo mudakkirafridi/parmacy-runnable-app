@@ -12,7 +12,7 @@ import 'package:pharmacy_hisab/main.dart';
 import 'app_lock_test.dart' as fakes;
 
 void main() {
-  testWidgets('PIN keypad and Unlock remain visible on a small phone', (
+  testWidgets('PIN field and Unlock remain visible on a small phone', (
     tester,
   ) async {
     tester.view.devicePixelRatio = 1;
@@ -49,10 +49,17 @@ void main() {
           child: RepaintBoundary(
             key: boundary,
             child: MaterialApp(
+              debugShowCheckedModeBanner: false,
               theme: theme(false, false),
               home: const UnlockScreen(),
             ),
           ),
+        ),
+      );
+      await tester.runAsync(
+        () => precacheImage(
+          const AssetImage('assets/sher.png'),
+          tester.element(find.byType(UnlockScreen)),
         ),
       );
       await tester.pumpAndSettle();
@@ -71,9 +78,9 @@ void main() {
                     as RenderRepaintBoundary)
                 .toImage();
         final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
-        await Directory('design/verified').create(recursive: true);
+        await Directory('design/v510').create(recursive: true);
         await File(
-          'design/verified/pin-${size.width.toInt()}.png',
+          'design/v510/pin-${size.width.toInt()}.png',
         ).writeAsBytes(bytes!.buffer.asUint8List());
       });
     }

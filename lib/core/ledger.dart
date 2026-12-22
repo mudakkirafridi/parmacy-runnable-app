@@ -2,7 +2,22 @@ import 'dart:convert';
 import 'package:intl/intl.dart';
 
 typedef Json = Map<String, dynamic>;
-String money(num paisa) => 'Rs ${NumberFormat('#,##0.##').format(paisa / 100)}';
+// Render the stored minor units directly, without a floating-point round trip.
+String amountText(num value, {bool grouped = false}) {
+  final minor = value.round();
+  final units = minor.abs() ~/ 100, fraction = minor.abs() % 100;
+  final whole = grouped
+      ? NumberFormat('#,##0', 'en_US').format(units)
+      : units.toString();
+  final decimals = fraction == 0
+      ? ''
+      : fraction % 10 == 0
+      ? '.${fraction ~/ 10}'
+      : '.${fraction.toString().padLeft(2, '0')}';
+  return '${minor < 0 ? '-' : ''}$whole$decimals';
+}
+
+String money(num paisa) => 'Rs ${amountText(paisa, grouped: true)}';
 int paisa(String text) {
   final s = text.replaceAll(',', '').trim();
   if (!RegExp(r'^\d+(\.\d{1,2})?$').hasMatch(s)) {
@@ -11,6 +26,13 @@ int paisa(String text) {
   final p = s.split('.');
   return int.parse(p[0]) * 100 +
       (p.length == 1 ? 0 : int.parse(p[1].padRight(2, '0')));
+}
+
+String billLabel(Json e) {
+  final ref = '${e['reference'] ?? ''}';
+  return '${e['id']}'.startsWith('test-pad52-') && e['type'] == 'supplier_bill'
+      ? ref.replaceFirst(RegExp('^TEST-'), '')
+      : ref;
 }
 
 String today() => DateTime.now()

@@ -12,6 +12,12 @@ Flutter pharmacy bookkeeping app with a blue/navy interface, English/Urdu, PIN/f
 - SQLite snapshots and a pending command queue save locally and retry on active/resumed app sessions. Multiple-allocation payment edits use two independently validated, resumable server steps with stable IDs. Server conflicts remain reviewable.
 
 ## Build
+The live Android and Web builds use their own Firebase registrations in `sherparmacy`. Keep the corresponding Dart defines in `config/production.android.json` and `config/production.web.json`, using `config/production.example.json` as the template.
+
+```powershell
+flutter run -d chrome --dart-define-from-file=config/production.web.json
+```
+
 ```powershell
 flutter pub get
 flutter build apk --release --no-pub --dart-define-from-file=config/production.android.json
